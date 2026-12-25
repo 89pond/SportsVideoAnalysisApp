@@ -79,6 +79,11 @@ class AnalysisProjectState {
       'calculatedAngle': obj.calculatedAngle,
       'text': obj.text,
       'fontSize': obj.fontSize,
+      'targetLabel': obj.targetLabel,
+      if (obj.trajectoryMs != null)
+        'trajectoryMs': obj.trajectoryMs!.map(
+          (k, v) => MapEntry(k.toString(), {'dx': v.dx, 'dy': v.dy}),
+        ),
       'points': obj.points.map((p) => {'dx': p.dx, 'dy': p.dy}).toList(),
     };
   }
@@ -95,6 +100,19 @@ class AnalysisProjectState {
     final angle = (json['calculatedAngle'] as num?)?.toDouble();
     final text = json['text'] as String?;
     final fontSize = (json['fontSize'] as num?)?.toDouble() ?? 15.0;
+    final targetLabel = json['targetLabel'] as String?;
+
+    Map<int, Offset>? trajectoryMs;
+    final rawTraj = json['trajectoryMs'] as Map<String, dynamic>?;
+    if (rawTraj != null) {
+      trajectoryMs = rawTraj.map((k, v) {
+        final m = v as Map<String, dynamic>;
+        return MapEntry(
+          int.parse(k),
+          Offset((m['dx'] as num).toDouble(), (m['dy'] as num).toDouble()),
+        );
+      });
+    }
 
     final rawPoints = json['points'] as List<dynamic>? ?? [];
     final points = rawPoints.map((p) {
@@ -114,6 +132,8 @@ class AnalysisProjectState {
       calculatedAngle: angle,
       text: text,
       fontSize: fontSize,
+      targetLabel: targetLabel,
+      trajectoryMs: trajectoryMs,
     );
   }
 

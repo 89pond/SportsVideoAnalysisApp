@@ -31,6 +31,7 @@ enum DrawingToolType {
   circle,           // 円 / 楕円
   angleGoniometer,  // ゴニオメーター (3点タップ関節角度)
   text,             // 指導テキストコメント
+  aiTracker,        // AI自動追尾マーカー＆軌跡
   clear,            // 全消去
 }
 
@@ -53,6 +54,8 @@ extension DrawingToolTypeExtension on DrawingToolType {
         return '角度';
       case DrawingToolType.text:
         return '文字';
+      case DrawingToolType.aiTracker:
+        return 'AI追尾';
       case DrawingToolType.clear:
         return 'クリア';
     }

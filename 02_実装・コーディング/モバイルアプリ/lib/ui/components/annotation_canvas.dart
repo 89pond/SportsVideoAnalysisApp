@@ -15,6 +15,8 @@ class AnnotationCanvas extends StatefulWidget {
   final Function(DrawingObject) onObjectAdded;
   final Function(DrawingObject)? onObjectUpdated;
   final Function(Offset)? onTextRequested;
+  final Function(Offset)? onTrackRequested;
+  final int currentPositionMs;
   final bool showGrid;
   final bool showPlumbLine;
 
@@ -29,6 +31,8 @@ class AnnotationCanvas extends StatefulWidget {
     required this.onObjectAdded,
     this.onObjectUpdated,
     this.onTextRequested,
+    this.onTrackRequested,
+    this.currentPositionMs = 0,
     this.showGrid = false,
     this.showPlumbLine = false,
   });
@@ -73,6 +77,10 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
         textDirection: TextDirection.ltr,
       )..layout();
       return Rect.fromLTWH(p.dx - 8, p.dy - 22, tp.width + 24, tp.height + 16);
+    } else if (obj.type == DrawingToolType.aiTracker) {
+      final pos = obj.getTrackedPositionAt(widget.currentPositionMs) ??
+          (obj.points.isNotEmpty ? obj.points.first : Offset.zero);
+      return Rect.fromCenter(center: pos, width: 44, height: 44);
     }
 
     double minX = double.infinity, minY = double.infinity;
@@ -117,6 +125,8 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
           if ((pt - p).distance < 22.0) return obj;
         }
       } else if (obj.type == DrawingToolType.text && obj.points.isNotEmpty) {
+        if (_getBoundingRect(obj).contains(pt)) return obj;
+      } else if (obj.type == DrawingToolType.aiTracker) {
         if (_getBoundingRect(obj).contains(pt)) return obj;
       }
     }
@@ -294,6 +304,11 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
       return;
     }
 
+    if (widget.activeTool == DrawingToolType.aiTracker) {
+      widget.onTrackRequested?.call(pt);
+      return;
+    }
+
     if (widget.activeTool == DrawingToolType.circle) {
       final newObj = DrawingObject(
         type: DrawingToolType.circle,
@@ -364,6 +379,7 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
           currentPoints: _currentPoints,
           currentColor: widget.strokeColor,
           currentWidth: widget.strokeWidth,
+          currentPositionMs: widget.currentPositionMs,
           showGrid: widget.showGrid,
           showPlumbLine: widget.showPlumbLine,
           getBoundingRect: _getBoundingRect,
@@ -380,6 +396,7 @@ class _AnnotationPainter extends CustomPainter {
   final List<Offset> currentPoints;
   final Color currentColor;
   final double currentWidth;
+  final int currentPositionMs;
   final bool showGrid;
   final bool showPlumbLine;
   final Rect Function(DrawingObject) getBoundingRect;
@@ -391,6 +408,7 @@ class _AnnotationPainter extends CustomPainter {
     required this.currentPoints,
     required this.currentColor,
     required this.currentWidth,
+    required this.currentPositionMs,
     required this.showGrid,
     required this.showPlumbLine,
     required this.getBoundingRect,
@@ -495,6 +513,10 @@ class _AnnotationPainter extends CustomPainter {
         _drawTextPlate(canvas, points.first, obj.text ?? '', obj.color, obj.fontSize);
         break;
 
+      case DrawingToolType.aiTracker:
+        _drawAiTracker(canvas, obj);
+        break;
+
       default:
         break;
     }
@@ -572,6 +594,73 @@ class _AnnotationPainter extends CustomPainter {
         ..strokeWidth = 1.2,
     );
     textPainter.paint(canvas, Offset(pos.dx + 4, pos.dy - 14));
+  }
+
+  void _drawAiTracker(Canvas canvas, DrawingObject obj) {
+    final curPos = obj.getTrackedPositionAt(currentPositionMs) ??
+        (obj.points.isNotEmpty ? obj.points.first : Offset.zero);
+
+    // 1. 過去軌跡トレイルの描画 (現在時刻までの直近1.5秒分)
+    final traj = obj.trajectoryMs;
+    if (traj != null && traj.isNotEmpty) {
+      final trailKeys = traj.keys
+          .where((t) => t <= currentPositionMs && t >= currentPositionMs - 1500)
+          .toList()
+        ..sort();
+      if (trailKeys.length >= 2) {
+        final path = Path();
+        for (int i = 0; i < trailKeys.length; i++) {
+          final p = traj[trailKeys[i]]!;
+          if (i == 0) {
+            path.moveTo(p.dx, p.dy);
+          } else {
+            path.lineTo(p.dx, p.dy);
+          }
+        }
+        path.lineTo(curPos.dx, curPos.dy);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = obj.color.withOpacity(0.7)
+            ..strokeWidth = 2.4
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+      }
+    }
+
+    // 2. ターゲットレティクル (二重サークル + 十字線)
+    final ringPaint = Paint()
+      ..color = obj.color
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke;
+    canvas.drawCircle(curPos, 14, ringPaint);
+    canvas.drawCircle(curPos, 4, Paint()..color = obj.color);
+    canvas.drawLine(curPos - const Offset(19, 0), curPos - const Offset(9, 0), ringPaint);
+    canvas.drawLine(curPos + const Offset(9, 0), curPos + const Offset(19, 0), ringPaint);
+    canvas.drawLine(curPos - const Offset(0, 19), curPos - const Offset(0, 9), ringPaint);
+    canvas.drawLine(curPos + const Offset(0, 9), curPos + const Offset(0, 19), ringPaint);
+
+    // 3. 部位ラベルバッジ
+    final label = obj.targetLabel ?? 'AI追尾';
+    final tp = TextPainter(
+      text: TextSpan(
+        text: ' 🎯 $label ',
+        style: const TextStyle(
+          color: Colors.black,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final bg = Rect.fromLTWH(curPos.dx + 16, curPos.dy - 24, tp.width + 4, tp.height + 4);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(bg, const Radius.circular(4)),
+      Paint()..color = obj.color,
+    );
+    tp.paint(canvas, Offset(bg.left + 2, bg.top + 2));
   }
 
   void _drawSelectionBox(Canvas canvas, DrawingObject obj) {

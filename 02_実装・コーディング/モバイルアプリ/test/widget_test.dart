@@ -5,6 +5,8 @@ import 'package:motionsync_analytics/models/drawing_object.dart';
 import 'package:motionsync_analytics/models/sensor_record.dart';
 import 'package:motionsync_analytics/models/view_mode.dart';
 import 'package:motionsync_analytics/models/waveform_series.dart';
+import 'package:motionsync_analytics/services/ai_tracking_service.dart';
+import 'package:motionsync_analytics/services/video_export_service.dart';
 import 'package:motionsync_analytics/ui/components/annotation_canvas.dart';
 import 'package:motionsync_analytics/ui/components/direct_wave_overlay.dart';
 import 'package:motionsync_analytics/ui/components/slender_annotation_bar.dart';
@@ -111,5 +113,48 @@ void main() {
 
     expect(find.text('1.22 G'), findsOneWidget);
     expect(find.text('Acc 合成G'), findsOneWidget);
+  });
+
+  test('AiTrackingService generates interpolated trajectory across frames', () async {
+    final service = AiTrackingService();
+    final traj = await service.analyzeAndTrack(
+      anchorPoint: const Offset(200, 300),
+      anchorTimeMs: 1000,
+      totalDurationMs: 2000,
+      bodyPart: TrackingTargetBodyPart.ankle,
+    );
+
+    expect(traj.isNotEmpty, isTrue);
+    expect(traj[1000], equals(const Offset(200, 300)));
+
+    final obj = DrawingObject(
+      type: DrawingToolType.aiTracker,
+      points: const [Offset(200, 300)],
+      targetLabel: TrackingTargetBodyPart.ankle.label,
+      trajectoryMs: traj,
+    );
+    expect(obj.getTrackedPositionAt(1000), equals(const Offset(200, 300)));
+    expect(obj.getTrackedPositionAt(1025), isNotNull);
+  });
+
+  test('VideoExportService builds FFmpeg dual-view args and completes export', () async {
+    final exporter = VideoExportService();
+    final res = await exporter.exportFeedbackVideo(
+      config: const VideoExportConfig(
+        outputFileName: 'feedback_out.mp4',
+        resolution: ExportResolution.hd720,
+        fps: 60,
+        syncOffsetSeconds: 0.15,
+        videoAPath: 'a.mp4',
+        videoBPath: 'b.mp4',
+      ),
+      annotationCount: 3,
+      waveformCount: 2,
+    );
+
+    expect(res.success, isTrue);
+    expect(res.outputPath, equals('feedback_out.mp4'));
+    expect(res.ffmpegArgs.join(' '), contains('hstack=inputs=2[base];[base][2:v]overlay=0:0[vout]'));
+    expect(res.ffmpegArgs, contains('60'));
   });
 }

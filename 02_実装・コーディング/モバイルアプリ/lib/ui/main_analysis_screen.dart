@@ -10,6 +10,8 @@ import '../models/drawing_object.dart';
 import '../models/waveform_series.dart';
 import '../services/dual_video_controller.dart';
 import '../services/project_storage_service.dart';
+import '../services/ai_tracking_service.dart';
+import '../services/video_export_service.dart';
 import '../utils/binary_search_sync.dart';
 import 'components/header_bar.dart';
 import 'components/video_viewport_area.dart';
@@ -27,6 +29,8 @@ class MainAnalysisScreen extends StatefulWidget {
 class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
   final GlobalKey _viewportKey = GlobalKey();
   late final DualVideoSyncController _videoSyncController;
+  final AiTrackingService _aiTrackingService = AiTrackingService();
+  final VideoExportService _videoExportService = VideoExportService();
 
   String _sessionTitle = 'MotionSync Analytics';
   ViewMode _viewMode = ViewMode.splitHorizontal;
@@ -178,6 +182,273 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
             child: const Text('読み込む'),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showVideoExportDialog() {
+    ExportResolution resolution = ExportResolution.fhd1080;
+    int fps = 30;
+    bool includeWave = true;
+    bool includeDraw = true;
+    bool isExporting = false;
+    double progress = 0.0;
+    VideoExportResult? exportResult;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) {
+          return AlertDialog(
+            backgroundColor: const Color(0xFF18202C),
+            title: const Text(
+              '🎥 指導動画 (MP4) 書き出し',
+              style: TextStyle(fontSize: 15, color: Color(0xFF00E5FF), fontWeight: FontWeight.bold),
+            ),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (exportResult == null) ...[
+                    const Text('出力解像度:', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                    const SizedBox(height: 4),
+                    DropdownButton<ExportResolution>(
+                      value: resolution,
+                      isExpanded: true,
+                      dropdownColor: const Color(0xFF1E2634),
+                      style: const TextStyle(fontSize: 12, color: Colors.white),
+                      items: ExportResolution.values
+                          .map((r) => DropdownMenuItem(value: r, child: Text(r.label)))
+                          .toList(),
+                      onChanged: isExporting
+                          ? null
+                          : (val) {
+                              if (val != null) setDlgState(() => resolution = val);
+                            },
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Text('FPS:', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                        const SizedBox(width: 10),
+                        ChoiceChip(
+                          label: const Text('30 fps', style: TextStyle(fontSize: 11)),
+                          selected: fps == 30,
+                          onSelected: isExporting ? null : (_) => setDlgState(() => fps = 30),
+                        ),
+                        const SizedBox(width: 6),
+                        ChoiceChip(
+                          label: const Text('60 fps', style: TextStyle(fontSize: 11)),
+                          selected: fps == 60,
+                          onSelected: isExporting ? null : (_) => setDlgState(() => fps = 60),
+                        ),
+                      ],
+                    ),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('センサー波形オーバーレイを合成', style: TextStyle(fontSize: 12, color: Colors.white)),
+                      value: includeWave,
+                      onChanged: isExporting ? null : (v) => setDlgState(() => includeWave = v ?? true),
+                    ),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('図形・角度・文字・AI追尾軌跡を合成', style: TextStyle(fontSize: 12, color: Colors.white)),
+                      value: includeDraw,
+                      onChanged: isExporting ? null : (v) => setDlgState(() => includeDraw = v ?? true),
+                    ),
+                    if (isExporting) ...[
+                      const SizedBox(height: 10),
+                      LinearProgressIndicator(value: progress, color: const Color(0xFF00E5FF)),
+                      const SizedBox(height: 6),
+                      Text(
+                        'MP4エンコード中... ${(progress * 100).toInt()}%',
+                        style: const TextStyle(fontSize: 11, color: Colors.white70),
+                      ),
+                    ],
+                  ] else ...[
+                    const Text(
+                      '✅ 書き出し完了 (選手へ送信可能)',
+                      style: TextStyle(fontSize: 13, color: Color(0xFF69F0AE), fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      exportResult!.summary,
+                      style: const TextStyle(fontSize: 11, color: Colors.white70),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text('生成されたFFmpeg合成パイプライン:', style: TextStyle(fontSize: 10, color: Colors.white54)),
+                    Container(
+                      margin: const EdgeInsets.only(top: 4),
+                      padding: const EdgeInsets.all(6),
+                      color: const Color(0xFF0D1117),
+                      child: Text(
+                        'ffmpeg ${exportResult!.ffmpegArgs.join(' ')}',
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 9, fontFamily: 'monospace', color: Colors.white60),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isExporting ? null : () => Navigator.pop(ctx),
+                child: Text(exportResult == null ? 'キャンセル' : '閉じる'),
+              ),
+              if (exportResult == null)
+                ElevatedButton.icon(
+                  onPressed: isExporting
+                      ? null
+                      : () async {
+                          setDlgState(() {
+                            isExporting = true;
+                            progress = 0.0;
+                          });
+                          final config = VideoExportConfig(
+                            outputFileName: 'Feedback_Analysis_${DateTime.now().millisecondsSinceEpoch}.mp4',
+                            resolution: resolution,
+                            fps: fps,
+                            includeWaveformOverlay: includeWave,
+                            includeAnnotationsAndAi: includeDraw,
+                            viewMode: _viewMode,
+                            syncOffsetSeconds: _videoSyncController.manualOffsetSeconds,
+                            videoAPath: _videoSyncController.filePathA,
+                            videoBPath: _videoSyncController.filePathB,
+                          );
+                          final res = await _videoExportService.exportFeedbackVideo(
+                            config: config,
+                            annotationCount: _drawingObjects.length,
+                            waveformCount: _selectedWaveforms.length,
+                            onProgress: (p) {
+                              if (ctx.mounted) setDlgState(() => progress = p);
+                            },
+                          );
+                          if (ctx.mounted) {
+                            setDlgState(() {
+                              isExporting = false;
+                              exportResult = res;
+                            });
+                          }
+                        },
+                  icon: const Icon(Icons.movie_creation_outlined, size: 16),
+                  label: const Text('MP4書き出し開始'),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showAiTrackDialog(Offset position) {
+    TrackingTargetBodyPart selectedPart = TrackingTargetBodyPart.ankle;
+    bool isAnalyzing = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) {
+          return AlertDialog(
+            backgroundColor: const Color(0xFF18202C),
+            title: const Text(
+              '🎯 AI自動追尾ロックオン',
+              style: TextStyle(fontSize: 15, color: Color(0xFF00E5FF), fontWeight: FontWeight.bold),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '追尾する部位を選択してください:',
+                  style: TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: TrackingTargetBodyPart.values.map((part) {
+                    final active = selectedPart == part;
+                    return ChoiceChip(
+                      label: Text(part.label, style: const TextStyle(fontSize: 11)),
+                      selected: active,
+                      selectedColor: const Color(0xFF00E5FF),
+                      labelStyle: TextStyle(
+                        color: active ? Colors.black : Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      onSelected: isAnalyzing
+                          ? null
+                          : (_) => setDlgState(() => selectedPart = part),
+                    );
+                  }).toList(),
+                ),
+                if (isAnalyzing) ...[
+                  const SizedBox(height: 16),
+                  const LinearProgressIndicator(color: Color(0xFF00E5FF)),
+                  const SizedBox(height: 6),
+                  const Text(
+                    '全フレームの特徴点・姿勢軌跡を解析中...',
+                    style: TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: isAnalyzing ? null : () => Navigator.pop(ctx),
+                child: const Text('キャンセル'),
+              ),
+              ElevatedButton.icon(
+                onPressed: isAnalyzing
+                    ? null
+                    : () async {
+                        setDlgState(() => isAnalyzing = true);
+                        final anchorMs = _videoSyncController.hasVideoA
+                            ? _videoSyncController.positionA.inMilliseconds
+                            : _simPosA.inMilliseconds;
+                        final totalMs = _videoSyncController.totalDuration > Duration.zero
+                            ? _videoSyncController.totalDuration.inMilliseconds
+                            : _simulatedTotal.inMilliseconds;
+
+                        final traj = await _aiTrackingService.analyzeAndTrack(
+                          anchorPoint: position,
+                          anchorTimeMs: anchorMs,
+                          totalDurationMs: totalMs,
+                          bodyPart: selectedPart,
+                          sensorRecords: _sensorRecords,
+                        );
+
+                        final trackerObj = DrawingObject(
+                          type: DrawingToolType.aiTracker,
+                          points: [position],
+                          color: _selectedStrokeColor,
+                          strokeWidth: _selectedStrokeWidth,
+                          targetLabel: selectedPart.label,
+                          trajectoryMs: traj,
+                        );
+
+                        if (mounted) {
+                          setState(() {
+                            _drawingObjects.add(trackerObj);
+                            _selectedObjectId = trackerObj.id;
+                          });
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                icon: const Icon(Icons.gps_fixed, size: 16),
+                label: const Text('追尾開始'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -646,11 +917,7 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
         onSaveProject: _saveProjectToJson,
         onRestoreProject: _restoreProjectFromJson,
         onExportImage: _exportCurrentFrameAsPng,
-        onExportVideo: () {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('2画面連動・合成動画 (MP4 / FFmpeg) のエンコードを開始しました')),
-          );
-        },
+        onExportVideo: _showVideoExportDialog,
       ),
       body: SafeArea(
         child: Stack(
@@ -680,6 +947,7 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
                     });
                   },
                   onTextRequested: _showTextInputDialog,
+                  onTrackRequested: _showAiTrackDialog,
                   showGrid: _showGrid,
                   showPlumbLine: _showPlumbLine,
                   sensorRecords: _sensorRecords,

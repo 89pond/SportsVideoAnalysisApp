@@ -145,6 +145,7 @@ class _SlenderAnnotationBarState extends State<SlenderAnnotationBar> {
                 _toolButton(DrawingToolType.freehand, Icons.edit, 'フリーハンド'),
                 _toolButton(DrawingToolType.angleGoniometer, Icons.architecture, '3点角度計測'),
                 _toolButton(DrawingToolType.text, Icons.title, '文字コメント入力'),
+                _toolButton(DrawingToolType.aiTracker, Icons.gps_fixed, 'AI自動追尾ロックオン'),
               ],
             ),
           ),

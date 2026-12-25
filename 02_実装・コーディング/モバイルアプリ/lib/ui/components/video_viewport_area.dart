@@ -22,6 +22,7 @@ class VideoViewportArea extends StatelessWidget {
   final Function(DrawingObject) onDrawingAdded;
   final Function(DrawingObject)? onDrawingUpdated;
   final Function(Offset)? onTextRequested;
+  final Function(Offset)? onTrackRequested;
   final bool showGrid;
   final bool showPlumbLine;
 
@@ -57,6 +58,7 @@ class VideoViewportArea extends StatelessWidget {
     required this.onDrawingAdded,
     this.onDrawingUpdated,
     this.onTextRequested,
+    this.onTrackRequested,
     this.showGrid = false,
     this.showPlumbLine = false,
     this.sensorRecords = const [],
@@ -120,7 +122,7 @@ class VideoViewportArea extends StatelessWidget {
             ),
           ),
 
-        // 3. 最前面: アノテーション・角度計測・選択編集キャンバス
+        // 3. 最前面: アノテーション・角度計測・選択編集・AI追尾キャンバス
         Positioned.fill(
           child: AnnotationCanvas(
             activeTool: activeTool,
@@ -132,6 +134,10 @@ class VideoViewportArea extends StatelessWidget {
             onObjectAdded: onDrawingAdded,
             onObjectUpdated: onDrawingUpdated,
             onTextRequested: onTextRequested,
+            onTrackRequested: onTrackRequested,
+            currentPositionMs: (controller?.hasVideoA ?? false)
+                ? controller!.positionA.inMilliseconds
+                : (simulatedPosA?.inMilliseconds ?? 0),
             showGrid: showGrid,
             showPlumbLine: showPlumbLine,
           ),
