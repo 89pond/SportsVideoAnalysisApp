@@ -1,26 +1,47 @@
 import 'package:flutter/material.dart';
 import '../../models/view_mode.dart';
 import '../../models/drawing_object.dart';
+import '../../models/sensor_record.dart';
+import '../../models/waveform_series.dart';
 import '../../services/dual_video_controller.dart';
 import '../theme/app_theme.dart';
 import 'annotation_canvas.dart';
 import 'video_player_box.dart';
 
-/// 動画表示ビューポートエリア (1画面 / 2画面並列 / 透過ゴースト切替)
+/// 動画表示ビューポートエリア (1画面 / 2画面並列 / 透過ゴースト切替 + 映像上ダイレクト波形 + アノテーション)
 class VideoViewportArea extends StatelessWidget {
   final ViewMode viewMode;
   final double ghostOpacity;
   final ValueChanged<double> onGhostOpacityChanged;
   final DrawingToolType activeTool;
+  final Color strokeColor;
+  final double strokeWidth;
   final List<DrawingObject> drawingObjects;
+  final String? selectedObjectId;
+  final ValueChanged<String?>? onObjectSelected;
   final Function(DrawingObject) onDrawingAdded;
+  final Function(DrawingObject)? onDrawingUpdated;
+  final Function(Offset)? onTextRequested;
   final bool showGrid;
   final bool showPlumbLine;
 
+  // 波形オーバーレイ用プロパティ
+  final List<SensorRecord> sensorRecords;
+  final Set<WaveformSeries> selectedWaveforms;
+  final Map<WaveformSeries, Color> seriesColors;
+  final String valueTextA;
+  final String valueTextB;
+
   // デュアル動画コントローラープロパティ
   final DualVideoSyncController? controller;
+  final Duration? simulatedPosA;
+  final Duration? simulatedPosB;
+  final Duration simulatedTotal;
   final VoidCallback onLoadVideoA;
   final VoidCallback onLoadVideoB;
+  final Function(VideoSlot, Duration) onSeekSlot;
+  final Function(VideoSlot) onTogglePlaySingle;
+  final Function(VideoSlot, int) onStepSlotMs;
 
   const VideoViewportArea({
     super.key,
@@ -28,13 +49,30 @@ class VideoViewportArea extends StatelessWidget {
     required this.ghostOpacity,
     required this.onGhostOpacityChanged,
     required this.activeTool,
+    this.strokeColor = Colors.yellow,
+    this.strokeWidth = 3.0,
     required this.drawingObjects,
+    this.selectedObjectId,
+    this.onObjectSelected,
     required this.onDrawingAdded,
+    this.onDrawingUpdated,
+    this.onTextRequested,
     this.showGrid = false,
     this.showPlumbLine = false,
+    this.sensorRecords = const [],
+    this.selectedWaveforms = const {},
+    this.seriesColors = const {},
+    this.valueTextA = '0.00 G',
+    this.valueTextB = '0.00 G',
     this.controller,
+    this.simulatedPosA,
+    this.simulatedPosB,
+    this.simulatedTotal = const Duration(seconds: 10),
     required this.onLoadVideoA,
     required this.onLoadVideoB,
+    required this.onSeekSlot,
+    required this.onTogglePlaySingle,
+    required this.onStepSlotMs,
   });
 
   @override
@@ -50,7 +88,7 @@ class VideoViewportArea extends StatelessWidget {
         if (viewMode == ViewMode.ghostOverlay)
           Positioned(
             top: 10,
-            right: 12,
+            right: 60,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
@@ -82,12 +120,18 @@ class VideoViewportArea extends StatelessWidget {
             ),
           ),
 
-        // 3. 最前面: アノテーション・角度計測キャンバス
+        // 3. 最前面: アノテーション・角度計測・選択編集キャンバス
         Positioned.fill(
           child: AnnotationCanvas(
             activeTool: activeTool,
+            strokeColor: strokeColor,
+            strokeWidth: strokeWidth,
             objects: drawingObjects,
+            selectedObjectId: selectedObjectId,
+            onObjectSelected: onObjectSelected,
             onObjectAdded: onDrawingAdded,
+            onObjectUpdated: onDrawingUpdated,
+            onTextRequested: onTextRequested,
             showGrid: showGrid,
             showPlumbLine: showPlumbLine,
           ),
@@ -98,31 +142,58 @@ class VideoViewportArea extends StatelessWidget {
 
   Widget _buildVideoLayout(BuildContext context) {
     final c = controller;
+    final posA = (c?.hasVideoA ?? false) ? c!.positionA : (simulatedPosA ?? Duration.zero);
+    final posB = (c?.hasVideoB ?? false) ? c!.positionB : (simulatedPosB ?? Duration.zero);
+    final totalDur = (c != null && c.totalDuration > Duration.zero) ? c.totalDuration : simulatedTotal;
+    final isPlayingAny = (c?.isPlaying ?? false) || (c?.isPlayingA ?? false) || (c?.isPlayingB ?? false);
+    final isSyncLocked = c?.isSyncLocked ?? true;
 
     final boxA = VideoPlayerBox(
       slot: VideoSlot.videoA,
-      label: '動画 A (自選手)',
+      slotTag: 'A',
       themeColor: AppTheme.primary,
       videoController: c?.videoControllerA,
       hasVideo: c?.hasVideoA ?? false,
       filePath: c?.filePathA,
-      position: c?.positionA ?? Duration.zero,
+      position: posA,
+      totalDuration: totalDur,
+      isPlayingAny: isPlayingAny,
+      isPlayingSingle: c?.isPlayingA ?? false,
+      isSyncLocked: isSyncLocked,
       isActive: c?.activeSlot == VideoSlot.videoA,
+      sensorRecords: sensorRecords,
+      selectedWaveforms: selectedWaveforms,
+      seriesColors: seriesColors,
+      currentValueText: valueTextA,
       onTapSelect: () => c?.setActiveSlot(VideoSlot.videoA),
       onLoadFile: onLoadVideoA,
+      onSeek: (d) => onSeekSlot(VideoSlot.videoA, d),
+      onTogglePlaySingle: () => onTogglePlaySingle(VideoSlot.videoA),
+      onStepMs: (ms) => onStepSlotMs(VideoSlot.videoA, ms),
     );
 
     final boxB = VideoPlayerBox(
       slot: VideoSlot.videoB,
-      label: '動画 B (お手本)',
+      slotTag: 'B',
       themeColor: AppTheme.secondary,
       videoController: c?.videoControllerB,
       hasVideo: c?.hasVideoB ?? false,
       filePath: c?.filePathB,
-      position: c?.positionB ?? Duration.zero,
+      position: posB,
+      totalDuration: totalDur,
+      isPlayingAny: isPlayingAny,
+      isPlayingSingle: c?.isPlayingB ?? false,
+      isSyncLocked: isSyncLocked,
       isActive: c?.activeSlot == VideoSlot.videoB,
+      sensorRecords: sensorRecords,
+      selectedWaveforms: selectedWaveforms,
+      seriesColors: seriesColors,
+      currentValueText: valueTextB,
       onTapSelect: () => c?.setActiveSlot(VideoSlot.videoB),
       onLoadFile: onLoadVideoB,
+      onSeek: (d) => onSeekSlot(VideoSlot.videoB, d),
+      onTogglePlaySingle: () => onTogglePlaySingle(VideoSlot.videoB),
+      onStepMs: (ms) => onStepSlotMs(VideoSlot.videoB, ms),
     );
 
     switch (viewMode) {
@@ -133,7 +204,7 @@ class VideoViewportArea extends StatelessWidget {
         return Row(
           children: [
             Expanded(child: boxA),
-            Container(width: 2, color: Colors.white24),
+            Container(width: 1.5, color: Colors.white24),
             Expanded(child: boxB),
           ],
         );
@@ -142,7 +213,7 @@ class VideoViewportArea extends StatelessWidget {
         return Column(
           children: [
             Expanded(child: boxA),
-            Container(height: 2, color: Colors.white24),
+            Container(height: 1.5, color: Colors.white24),
             Expanded(child: boxB),
           ],
         );
@@ -156,15 +227,19 @@ class VideoViewportArea extends StatelessWidget {
                 opacity: ghostOpacity,
                 child: VideoPlayerBox(
                   slot: VideoSlot.videoB,
-                  label: '動画 B (ゴースト)',
+                  slotTag: 'B',
                   themeColor: AppTheme.secondary,
                   videoController: c?.videoControllerB,
                   hasVideo: c?.hasVideoB ?? false,
                   filePath: c?.filePathB,
-                  position: c?.positionB ?? Duration.zero,
+                  position: posB,
+                  totalDuration: totalDur,
                   isGhost: true,
                   onTapSelect: () {},
                   onLoadFile: onLoadVideoB,
+                  onSeek: (_) {},
+                  onTogglePlaySingle: () {},
+                  onStepMs: (_) {},
                 ),
               ),
             ),

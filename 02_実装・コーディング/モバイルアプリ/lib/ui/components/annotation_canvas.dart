@@ -4,13 +4,17 @@ import '../../models/view_mode.dart';
 import '../../models/drawing_object.dart';
 import '../../utils/goniometer_calculator.dart';
 
-/// 描画・角度計測オーバーレイキャンバス (グリッド・プラムライン対応)
+/// 描画・角度計測・選択編集オーバーレイキャンバス
 class AnnotationCanvas extends StatefulWidget {
   final DrawingToolType activeTool;
   final Color strokeColor;
   final double strokeWidth;
   final List<DrawingObject> objects;
+  final String? selectedObjectId;
+  final ValueChanged<String?>? onObjectSelected;
   final Function(DrawingObject) onObjectAdded;
+  final Function(DrawingObject)? onObjectUpdated;
+  final Function(Offset)? onTextRequested;
   final bool showGrid;
   final bool showPlumbLine;
 
@@ -20,7 +24,11 @@ class AnnotationCanvas extends StatefulWidget {
     this.strokeColor = Colors.yellow,
     this.strokeWidth = 3.0,
     required this.objects,
+    this.selectedObjectId,
+    this.onObjectSelected,
     required this.onObjectAdded,
+    this.onObjectUpdated,
+    this.onTextRequested,
     this.showGrid = false,
     this.showPlumbLine = false,
   });
@@ -29,66 +37,306 @@ class AnnotationCanvas extends StatefulWidget {
   State<AnnotationCanvas> createState() => _AnnotationCanvasState();
 }
 
+enum _DragMode { none, draw, move, resizeBR }
+
 class _AnnotationCanvasState extends State<AnnotationCanvas> {
   List<Offset> _currentPoints = [];
+  _DragMode _dragMode = _DragMode.none;
+  Offset? _dragStartPt;
+  Offset? _lastDragPt;
+  DrawingObject? _editingObj;
+
+  // --- 幾何計算ヘルパー（点と線分の最短距離） ---
+  double _distToSegment(Offset p, Offset v, Offset w) {
+    final l2 = (v.dx - w.dx) * (v.dx - w.dx) + (v.dy - w.dy) * (v.dy - w.dy);
+    if (l2 == 0) return (p - v).distance;
+    final t = (((p.dx - v.dx) * (w.dx - v.dx) + (p.dy - v.dy) * (w.dy - v.dy)) / l2)
+        .clamp(0.0, 1.0);
+    final proj = Offset(v.dx + t * (w.dx - v.dx), v.dy + t * (w.dy - v.dy));
+    return (p - proj).distance;
+  }
+
+  Rect _getBoundingRect(DrawingObject obj) {
+    if (obj.type == DrawingToolType.circle && obj.points.length >= 2) {
+      final p1 = obj.points[0];
+      final p2 = obj.points[1];
+      final rx = max(10.0, (p2.dx - p1.dx).abs());
+      final ry = max(10.0, (p2.dy - p1.dy).abs());
+      return Rect.fromCenter(center: p1, width: rx * 2 + 16, height: ry * 2 + 16);
+    } else if (obj.type == DrawingToolType.text && obj.points.isNotEmpty) {
+      final p = obj.points[0];
+      final tp = TextPainter(
+        text: TextSpan(
+          text: obj.text ?? '',
+          style: TextStyle(fontSize: obj.fontSize, fontWeight: FontWeight.bold),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      return Rect.fromLTWH(p.dx - 8, p.dy - 22, tp.width + 24, tp.height + 16);
+    }
+
+    double minX = double.infinity, minY = double.infinity;
+    double maxX = -double.infinity, maxY = -double.infinity;
+    for (final p in obj.points) {
+      if (p.dx < minX) minX = p.dx;
+      if (p.dx > maxX) maxX = p.dx;
+      if (p.dy < minY) minY = p.dy;
+      if (p.dy > maxY) maxY = p.dy;
+    }
+    return Rect.fromLTRB(minX - 12, minY - 12, maxX + 12, maxY + 12);
+  }
+
+  DrawingObject? _findHitObject(Offset pt) {
+    for (int i = widget.objects.length - 1; i >= 0; i--) {
+      final obj = widget.objects[i];
+      if (obj.type == DrawingToolType.circle && obj.points.length >= 2) {
+        final p1 = obj.points[0];
+        final p2 = obj.points[1];
+        final rx = max(10.0, (p2.dx - p1.dx).abs()) + 15.0;
+        final ry = max(10.0, (p2.dy - p1.dy).abs()) + 15.0;
+        final dx = (pt.dx - p1.dx) / rx;
+        final dy = (pt.dy - p1.dy) / ry;
+        if (dx * dx + dy * dy <= 1.0) return obj;
+      } else if ((obj.type == DrawingToolType.arrow || obj.type == DrawingToolType.line) &&
+          obj.points.length >= 2) {
+        if (_distToSegment(pt, obj.points[0], obj.points[1]) < 18.0) return obj;
+      } else if (obj.type == DrawingToolType.freehand && obj.points.isNotEmpty) {
+        if (obj.points.length == 1) {
+          if ((pt - obj.points[0]).distance < 25.0) return obj;
+        } else {
+          for (int k = 0; k < obj.points.length - 1; k++) {
+            if (_distToSegment(pt, obj.points[k], obj.points[k + 1]) < 16.0) return obj;
+          }
+        }
+      } else if (obj.type == DrawingToolType.angleGoniometer && obj.points.length == 3) {
+        if (_distToSegment(pt, obj.points[0], obj.points[1]) < 18.0 ||
+            _distToSegment(pt, obj.points[1], obj.points[2]) < 18.0) {
+          return obj;
+        }
+        for (final p in obj.points) {
+          if ((pt - p).distance < 22.0) return obj;
+        }
+      } else if (obj.type == DrawingToolType.text && obj.points.isNotEmpty) {
+        if (_getBoundingRect(obj).contains(pt)) return obj;
+      }
+    }
+    return null;
+  }
 
   void _onPanStart(DragStartDetails details) {
     if (widget.activeTool == DrawingToolType.none) return;
+    final pt = details.localPosition;
+    _dragStartPt = pt;
+    _lastDragPt = pt;
+
+    if (widget.activeTool == DrawingToolType.select) {
+      // 選択中のオブジェクトの右下ハンドルを掴んだかチェック (リサイズ)
+      if (widget.selectedObjectId != null) {
+        final selected = widget.objects.cast<DrawingObject?>().firstWhere(
+              (o) => o?.id == widget.selectedObjectId,
+              orElse: () => null,
+            );
+        if (selected != null) {
+          final rect = _getBoundingRect(selected);
+          if ((pt - rect.bottomRight).distance < 22.0) {
+            setState(() {
+              _dragMode = _DragMode.resizeBR;
+              _editingObj = selected;
+            });
+            return;
+          }
+        }
+      }
+
+      // 図形本体のヒット判定 (移動)
+      final hit = _findHitObject(pt);
+      widget.onObjectSelected?.call(hit?.id);
+      if (hit != null) {
+        setState(() {
+          _dragMode = _DragMode.move;
+          _editingObj = hit;
+        });
+      } else {
+        setState(() {
+          _dragMode = _DragMode.none;
+          _editingObj = null;
+        });
+      }
+      return;
+    }
+
+    if (widget.activeTool == DrawingToolType.angleGoniometer ||
+        widget.activeTool == DrawingToolType.text) {
+      return;
+    }
+
     setState(() {
-      _currentPoints = [details.localPosition];
+      _dragMode = _DragMode.draw;
+      _currentPoints = [pt];
     });
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
     if (widget.activeTool == DrawingToolType.none) return;
+    final pt = details.localPosition;
+
+    if (_dragMode == _DragMode.move && _editingObj != null && _lastDragPt != null) {
+      final delta = pt - _lastDragPt!;
+      final movedPoints = _editingObj!.points.map((p) => p + delta).toList();
+      final updated = _editingObj!.copyWith(points: movedPoints);
+      _editingObj = updated;
+      _lastDragPt = pt;
+      widget.onObjectUpdated?.call(updated);
+      return;
+    }
+
+    if (_dragMode == _DragMode.resizeBR && _editingObj != null && _lastDragPt != null) {
+      final delta = pt - _lastDragPt!;
+      _lastDragPt = pt;
+      DrawingObject updated = _editingObj!;
+      if (updated.type == DrawingToolType.text) {
+        final newSize = (updated.fontSize + delta.dy * 0.25).clamp(10.0, 42.0);
+        updated = updated.copyWith(fontSize: newSize);
+      } else if (updated.type == DrawingToolType.circle && updated.points.length >= 2) {
+        updated = updated.copyWith(points: [updated.points[0], updated.points[1] + delta]);
+      } else if (updated.points.isNotEmpty) {
+        final anchor = updated.points.first;
+        final scaled = updated.points.map((p) {
+          final dx = p.dx - anchor.dx;
+          final dy = p.dy - anchor.dy;
+          return Offset(anchor.dx + dx + delta.dx * 0.5, anchor.dy + dy + delta.dy * 0.5);
+        }).toList();
+        updated = updated.copyWith(points: scaled);
+      }
+      _editingObj = updated;
+      widget.onObjectUpdated?.call(updated);
+      return;
+    }
+
+    if (_dragMode != _DragMode.draw) return;
+
     setState(() {
       if (widget.activeTool == DrawingToolType.freehand) {
-        _currentPoints.add(details.localPosition);
+        _currentPoints.add(pt);
       } else if (widget.activeTool == DrawingToolType.line ||
           widget.activeTool == DrawingToolType.arrow ||
           widget.activeTool == DrawingToolType.circle) {
         if (_currentPoints.length > 1) {
-          _currentPoints[1] = details.localPosition;
+          _currentPoints[1] = pt;
         } else {
-          _currentPoints.add(details.localPosition);
+          _currentPoints.add(pt);
         }
       }
     });
   }
 
   void _onPanEnd(DragEndDetails details) {
-    if (widget.activeTool == DrawingToolType.none || _currentPoints.isEmpty) return;
-
-    if (widget.activeTool != DrawingToolType.angleGoniometer) {
-      widget.onObjectAdded(DrawingObject(
-        type: widget.activeTool,
-        points: List.from(_currentPoints),
-        color: widget.strokeColor,
-        strokeWidth: widget.strokeWidth,
-      ));
+    if (_dragMode == _DragMode.move || _dragMode == _DragMode.resizeBR) {
       setState(() {
-        _currentPoints = [];
+        _dragMode = _DragMode.none;
+        _editingObj = null;
       });
+      return;
     }
+
+    if (_dragMode != _DragMode.draw || _currentPoints.isEmpty) {
+      _dragMode = _DragMode.none;
+      return;
+    }
+
+    final start = _dragStartPt ?? _currentPoints.first;
+    final List<Offset> finalPoints = List.from(_currentPoints);
+
+    // タップに近い短いドラッグ時のフォールバック配置
+    if (widget.activeTool == DrawingToolType.circle &&
+        (finalPoints.length < 2 || (finalPoints.last - start).distance < 12.0)) {
+      finalPoints
+        ..clear()
+        ..add(start)
+        ..add(start + const Offset(35, 35));
+    } else if ((widget.activeTool == DrawingToolType.arrow ||
+            widget.activeTool == DrawingToolType.line) &&
+        (finalPoints.length < 2 || (finalPoints.last - start).distance < 12.0)) {
+      finalPoints
+        ..clear()
+        ..add(start)
+        ..add(start + const Offset(55, -45));
+    } else if (widget.activeTool == DrawingToolType.freehand && finalPoints.length == 1) {
+      finalPoints.add(start + const Offset(2, 2));
+    }
+
+    final newObj = DrawingObject(
+      type: widget.activeTool,
+      points: finalPoints,
+      color: widget.strokeColor,
+      strokeWidth: widget.strokeWidth,
+    );
+    widget.onObjectAdded(newObj);
+    widget.onObjectSelected?.call(newObj.id);
+
+    setState(() {
+      _currentPoints = [];
+      _dragMode = _DragMode.none;
+    });
   }
 
   void _onTapDown(TapDownDetails details) {
+    final pt = details.localPosition;
+
+    if (widget.activeTool == DrawingToolType.select) {
+      final hit = _findHitObject(pt);
+      widget.onObjectSelected?.call(hit?.id);
+      return;
+    }
+
+    if (widget.activeTool == DrawingToolType.text) {
+      widget.onTextRequested?.call(pt);
+      return;
+    }
+
+    if (widget.activeTool == DrawingToolType.circle) {
+      final newObj = DrawingObject(
+        type: DrawingToolType.circle,
+        points: [pt, pt + const Offset(35, 35)],
+        color: widget.strokeColor,
+        strokeWidth: widget.strokeWidth,
+      );
+      widget.onObjectAdded(newObj);
+      widget.onObjectSelected?.call(newObj.id);
+      return;
+    }
+
+    if (widget.activeTool == DrawingToolType.arrow ||
+        widget.activeTool == DrawingToolType.line) {
+      final newObj = DrawingObject(
+        type: widget.activeTool,
+        points: [pt, pt + const Offset(55, -45)],
+        color: widget.strokeColor,
+        strokeWidth: widget.strokeWidth,
+      );
+      widget.onObjectAdded(newObj);
+      widget.onObjectSelected?.call(newObj.id);
+      return;
+    }
+
     if (widget.activeTool == DrawingToolType.angleGoniometer) {
       setState(() {
-        _currentPoints.add(details.localPosition);
+        _currentPoints.add(pt);
         if (_currentPoints.length == 3) {
           final angle = GoniometerCalculator.calculateAngle(
             _currentPoints[0],
             _currentPoints[1],
             _currentPoints[2],
           );
-          widget.onObjectAdded(DrawingObject(
+          final newObj = DrawingObject(
             type: DrawingToolType.angleGoniometer,
             points: List.from(_currentPoints),
             color: widget.strokeColor,
             strokeWidth: widget.strokeWidth,
             calculatedAngle: angle,
-          ));
+          );
+          widget.onObjectAdded(newObj);
+          widget.onObjectSelected?.call(newObj.id);
           _currentPoints = [];
         }
       });
@@ -109,12 +357,16 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
         size: Size.infinite,
         painter: _AnnotationPainter(
           objects: widget.objects,
+          selectedObjectId: widget.activeTool == DrawingToolType.select
+              ? widget.selectedObjectId
+              : null,
           currentTool: widget.activeTool,
           currentPoints: _currentPoints,
           currentColor: widget.strokeColor,
           currentWidth: widget.strokeWidth,
           showGrid: widget.showGrid,
           showPlumbLine: widget.showPlumbLine,
+          getBoundingRect: _getBoundingRect,
         ),
       ),
     );
@@ -123,21 +375,25 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
 
 class _AnnotationPainter extends CustomPainter {
   final List<DrawingObject> objects;
+  final String? selectedObjectId;
   final DrawingToolType currentTool;
   final List<Offset> currentPoints;
   final Color currentColor;
   final double currentWidth;
   final bool showGrid;
   final bool showPlumbLine;
+  final Rect Function(DrawingObject) getBoundingRect;
 
   _AnnotationPainter({
     required this.objects,
+    required this.selectedObjectId,
     required this.currentTool,
     required this.currentPoints,
     required this.currentColor,
     required this.currentWidth,
     required this.showGrid,
     required this.showPlumbLine,
+    required this.getBoundingRect,
   });
 
   @override
@@ -165,34 +421,43 @@ class _AnnotationPainter extends CustomPainter {
 
       final midX = size.width / 2;
       final midY = size.height / 2;
-      // 鉛直垂線
       canvas.drawLine(Offset(midX, 0), Offset(midX, size.height), plumbPaint);
-      // 水平線
       canvas.drawLine(Offset(0, midY), Offset(size.width, midY), plumbPaint);
     }
 
     // 3. 確定済みアノテーションの描画
     for (final obj in objects) {
-      _drawObject(canvas, obj.type, obj.points, obj.color, obj.strokeWidth, obj.calculatedAngle);
+      _drawObject(canvas, obj);
+      if (selectedObjectId != null && obj.id == selectedObjectId) {
+        _drawSelectionBox(canvas, obj);
+      }
     }
 
     // 4. 現在ドラッグ描画中のオブジェクト描画
     if (currentPoints.isNotEmpty) {
-      _drawObject(canvas, currentTool, currentPoints, currentColor, currentWidth, null);
+      _drawObject(
+        canvas,
+        DrawingObject(
+          type: currentTool,
+          points: currentPoints,
+          color: currentColor,
+          strokeWidth: currentWidth,
+        ),
+      );
     }
   }
 
-  void _drawObject(Canvas canvas, DrawingToolType type, List<Offset> points,
-      Color color, double width, double? angle) {
+  void _drawObject(Canvas canvas, DrawingObject obj) {
+    final points = obj.points;
     if (points.isEmpty) return;
 
     final paint = Paint()
-      ..color = color
-      ..strokeWidth = width
+      ..color = obj.color
+      ..strokeWidth = obj.strokeWidth
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
-    switch (type) {
+    switch (obj.type) {
       case DrawingToolType.freehand:
         for (int i = 0; i < points.length - 1; i++) {
           canvas.drawLine(points[i], points[i + 1], paint);
@@ -213,13 +478,21 @@ class _AnnotationPainter extends CustomPainter {
 
       case DrawingToolType.circle:
         if (points.length >= 2) {
-          final rect = Rect.fromPoints(points[0], points[1]);
+          final p1 = points[0];
+          final p2 = points[1];
+          final rx = max(10.0, (p2.dx - p1.dx).abs());
+          final ry = max(10.0, (p2.dy - p1.dy).abs());
+          final rect = Rect.fromCenter(center: p1, width: rx * 2, height: ry * 2);
           canvas.drawOval(rect, paint);
         }
         break;
 
       case DrawingToolType.angleGoniometer:
-        _drawGoniometer(canvas, points, color, width, angle);
+        _drawGoniometer(canvas, points, obj.color, obj.strokeWidth, obj.calculatedAngle);
+        break;
+
+      case DrawingToolType.text:
+        _drawTextPlate(canvas, points.first, obj.text ?? '', obj.color, obj.fontSize);
         break;
 
       default:
@@ -260,10 +533,10 @@ class _AnnotationPainter extends CustomPainter {
 
     if (points.length == 3 && angle != null) {
       final textSpan = TextSpan(
-        text: ' $angle° ',
+        text: ' ${angle.toStringAsFixed(1)}° ',
         style: const TextStyle(
           color: Colors.black,
-          fontSize: 15,
+          fontSize: 13,
           fontWeight: FontWeight.bold,
           backgroundColor: Colors.yellow,
         ),
@@ -273,6 +546,68 @@ class _AnnotationPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
       textPainter.paint(canvas, points[1] + const Offset(10, -25));
+    }
+  }
+
+  void _drawTextPlate(Canvas canvas, Offset pos, String text, Color color, double fontSize) {
+    if (text.isEmpty) return;
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(color: color, fontSize: fontSize, fontWeight: FontWeight.bold),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final bgRect = Rect.fromLTWH(pos.dx - 4, pos.dy - 18, textPainter.width + 16, textPainter.height + 8);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(bgRect, const Radius.circular(4)),
+      Paint()..color = Colors.black.withOpacity(0.82),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(bgRect, const Radius.circular(4)),
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+    textPainter.paint(canvas, Offset(pos.dx + 4, pos.dy - 14));
+  }
+
+  void _drawSelectionBox(Canvas canvas, DrawingObject obj) {
+    final rect = getBoundingRect(obj);
+
+    // 1. 半透明ハイライト
+    canvas.drawRect(
+      rect,
+      Paint()..color = const Color(0xFF00E5FF).withOpacity(0.12),
+    );
+
+    // 2. 選択枠ボーダー
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = const Color(0xFF00E5FF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8,
+    );
+
+    // 3. 四隅ハンドル（右下はリサイズ用として少し大きく強調）
+    final corners = [rect.topLeft, rect.topRight, rect.bottomLeft, rect.bottomRight];
+    for (int i = 0; i < corners.length; i++) {
+      final size = i == 3 ? 10.0 : 7.0;
+      final handleRect = Rect.fromCenter(center: corners[i], width: size, height: size);
+      canvas.drawRect(
+        handleRect,
+        Paint()..color = i == 3 ? Colors.amberAccent : const Color(0xFF00E5FF),
+      );
+      canvas.drawRect(
+        handleRect,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
     }
   }
 

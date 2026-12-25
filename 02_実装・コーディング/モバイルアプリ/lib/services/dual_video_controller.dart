@@ -15,7 +15,10 @@ class DualVideoSyncController extends ChangeNotifier {
 
   // 再生状態
   bool _isPlaying = false;
-  double _playbackSpeed = 1.0;
+  bool _isPlayingA = false;
+  bool _isPlayingB = false;
+  double _speedA = 1.0;
+  double _speedB = 1.0;
   bool _isSyncLocked = true;
   VideoSlot _activeSlot = VideoSlot.videoA;
 
@@ -37,7 +40,11 @@ class DualVideoSyncController extends ChangeNotifier {
 
   // ゲッター
   bool get isPlaying => _isPlaying;
-  double get playbackSpeed => _playbackSpeed;
+  bool get isPlayingA => _isPlayingA;
+  bool get isPlayingB => _isPlayingB;
+  double get playbackSpeed => _speedA;
+  double get speedA => _speedA;
+  double get speedB => _speedB;
   bool get isSyncLocked => _isSyncLocked;
   VideoSlot get activeSlot => _activeSlot;
   Duration get positionA => _positionA;
@@ -49,6 +56,10 @@ class DualVideoSyncController extends ChangeNotifier {
   String? get filePathB => _filePathB;
   bool get hasVideoA => _filePathA != null;
   bool get hasVideoB => _filePathB != null;
+
+  /// ファイル名のみ抽出 (パス区切り文字 / または \ に対応)
+  String? get fileNameA => _filePathA?.split(RegExp(r'[/\\]')).last;
+  String? get fileNameB => _filePathB?.split(RegExp(r'[/\\]')).last;
 
   /// 表示・基準となる代表ポジション（動画A優先）
   Duration get currentPosition => _positionA;
@@ -70,7 +81,7 @@ class DualVideoSyncController extends ChangeNotifier {
       notifyListeners();
     });
 
-    _durSubB = playerA.stream.duration.listen((d) {
+    _durSubB = playerB.stream.duration.listen((d) {
       _durationB = d;
       notifyListeners();
     });
@@ -107,11 +118,30 @@ class DualVideoSyncController extends ChangeNotifier {
   }
 
   /// 同期ロック / 個別アンロック の切り替え
-  void toggleSyncLock() {
+  Future<void> toggleSyncLock() async {
     _isSyncLocked = !_isSyncLocked;
     if (_isSyncLocked) {
-      // ロックされた瞬間の基準オフセットを固定
+      // ロック時は個別再生をリセットし、現在の時間差を基準オフセットとして固定
+      _isPlayingA = false;
+      _isPlayingB = false;
+      _manualOffsetSeconds = 0.0;
       _baseSyncOffset = _positionB - _positionA;
+      if (_isPlaying) {
+        await playerA.setRate(_speedA);
+        await playerB.setRate(_speedA);
+        await playerA.play();
+        await playerB.play();
+      }
+    }
+    notifyListeners();
+  }
+
+  /// 同期リセット
+  Future<void> resetSync() async {
+    _manualOffsetSeconds = 0.0;
+    _baseSyncOffset = Duration.zero;
+    if (_isSyncLocked) {
+      await _syncPlayerBToA();
     }
     notifyListeners();
   }
@@ -129,7 +159,7 @@ class DualVideoSyncController extends ChangeNotifier {
     setManualOffset(_manualOffsetSeconds + deltaSec);
   }
 
-  /// 再生 / 一時停止 トグル
+  /// 全体 再生 / 一時停止 トグル
   Future<void> playOrPause() async {
     if (_isPlaying) {
       await pause();
@@ -138,36 +168,85 @@ class DualVideoSyncController extends ChangeNotifier {
     }
   }
 
-  /// 再生開始
+  /// 全体再生開始
   Future<void> play() async {
     _isPlaying = true;
     if (_isSyncLocked) {
-      _syncPlayerBToA();
-      await playerA.setRate(_playbackSpeed);
-      await playerB.setRate(_playbackSpeed);
+      _isPlayingA = true;
+      _isPlayingB = true;
+      await _syncPlayerBToA();
+      await playerA.setRate(_speedA);
+      await playerB.setRate(_speedA);
       await playerA.play();
       await playerB.play();
     } else {
-      final p = _activeSlot == VideoSlot.videoA ? playerA : playerB;
-      await p.setRate(_playbackSpeed);
-      await p.play();
+      _isPlayingA = true;
+      _isPlayingB = true;
+      await playerA.setRate(_speedA);
+      await playerB.setRate(_speedB);
+      await playerA.play();
+      await playerB.play();
     }
     notifyListeners();
   }
 
-  /// 一時停止
+  /// 全体一時停止
   Future<void> pause() async {
     _isPlaying = false;
+    _isPlayingA = false;
+    _isPlayingB = false;
     await playerA.pause();
     await playerB.pause();
     notifyListeners();
   }
 
-  /// 再生速度の変更 (0.1x〜1.0x)
+  /// 片方の動画だけを個別再生 / 一時停止 (同期解除時用)
+  Future<void> togglePlaySingle(VideoSlot slot) async {
+    if (_isSyncLocked) {
+      _isSyncLocked = false;
+    }
+    _isPlaying = false;
+
+    if (slot == VideoSlot.videoA) {
+      _isPlayingA = !_isPlayingA;
+      if (_isPlayingA) {
+        await playerA.setRate(_speedA);
+        await playerA.play();
+      } else {
+        await playerA.pause();
+      }
+    } else {
+      _isPlayingB = !_isPlayingB;
+      if (_isPlayingB) {
+        await playerB.setRate(_speedB);
+        await playerB.play();
+      } else {
+        await playerB.pause();
+      }
+    }
+    notifyListeners();
+  }
+
+  /// 再生速度の変更 (共通: 0.1x〜2.0x)
   Future<void> setSpeed(double speed) async {
-    _playbackSpeed = speed;
-    await playerA.setRate(speed);
-    await playerB.setRate(speed);
+    final clamped = speed.clamp(0.1, 2.0);
+    _speedA = clamped;
+    _speedB = clamped;
+    await playerA.setRate(clamped);
+    await playerB.setRate(clamped);
+    notifyListeners();
+  }
+
+  /// スロット別の独立再生速度変更 (0.1x〜2.0x)
+  Future<void> setSpeedForSlot(VideoSlot slot, double speed) async {
+    final clamped = speed.clamp(0.1, 2.0);
+    if (slot == VideoSlot.videoA) {
+      _speedA = clamped;
+      await playerA.setRate(clamped);
+    } else {
+      _speedB = clamped;
+      await playerB.setRate(clamped);
+    }
     notifyListeners();
   }
 
@@ -177,9 +256,7 @@ class DualVideoSyncController extends ChangeNotifier {
     if (_isSyncLocked) {
       await seekRelative(frameMs);
     } else {
-      final p = _activeSlot == VideoSlot.videoA ? playerA : playerB;
-      final cur = _activeSlot == VideoSlot.videoA ? _positionA : _positionB;
-      await p.seek(cur + Duration(milliseconds: frameMs));
+      await stepSlot(_activeSlot, frameMs);
     }
   }
 
@@ -189,11 +266,59 @@ class DualVideoSyncController extends ChangeNotifier {
     if (_isSyncLocked) {
       await seekRelative(-frameMs);
     } else {
-      final p = _activeSlot == VideoSlot.videoA ? playerA : playerB;
-      final cur = _activeSlot == VideoSlot.videoA ? _positionA : _positionB;
-      final newPos = cur - Duration(milliseconds: frameMs);
-      await p.seek(newPos < Duration.zero ? Duration.zero : newPos);
+      await stepSlot(_activeSlot, -frameMs);
     }
+  }
+
+  /// 指定スロットだけをミリ秒単位でコマ送り・微調整 (±10ms / ±33ms)
+  Future<void> stepSlot(VideoSlot slot, int deltaMs) async {
+    if (slot == VideoSlot.videoA) {
+      _isPlayingA = false;
+      await playerA.pause();
+      final maxMs = _durationA > Duration.zero ? _durationA.inMilliseconds : 1000000;
+      final newMs = (_positionA.inMilliseconds + deltaMs).clamp(0, maxMs);
+      _positionA = Duration(milliseconds: newMs);
+      await playerA.seek(_positionA);
+      if (_isSyncLocked) {
+        await _syncPlayerBToA();
+      }
+    } else {
+      _isPlayingB = false;
+      await playerB.pause();
+      final maxMs = _durationB > Duration.zero ? _durationB.inMilliseconds : 1000000;
+      final newMs = (_positionB.inMilliseconds + deltaMs).clamp(0, maxMs);
+      _positionB = Duration(milliseconds: newMs);
+      await playerB.seek(_positionB);
+      if (_isSyncLocked) {
+        // 同期中にBを動かした場合は手動オフセットを更新
+        _manualOffsetSeconds =
+            (_positionB.inMilliseconds - _positionA.inMilliseconds - _baseSyncOffset.inMilliseconds) / 1000.0;
+      }
+    }
+    _isPlaying = false;
+    notifyListeners();
+  }
+
+  /// 指定スロットの絶対シーク (独立シークバー用)
+  Future<void> seekSlot(VideoSlot slot, Duration target) async {
+    if (slot == VideoSlot.videoA) {
+      _positionA = target;
+      await playerA.seek(target);
+      if (_isSyncLocked) {
+        await _syncPlayerBToA();
+      }
+    } else {
+      _positionB = target;
+      await playerB.seek(target);
+      if (_isSyncLocked) {
+        final manualMs = (_manualOffsetSeconds * 1000).round();
+        final targetAMs = _positionB.inMilliseconds - _baseSyncOffset.inMilliseconds - manualMs;
+        final maxAMs = _durationA > Duration.zero ? _durationA.inMilliseconds : 1000000;
+        _positionA = Duration(milliseconds: targetAMs.clamp(0, maxAMs));
+        await playerA.seek(_positionA);
+      }
+    }
+    notifyListeners();
   }
 
   /// 相対シーク
@@ -202,15 +327,9 @@ class DualVideoSyncController extends ChangeNotifier {
     await seek(targetA < Duration.zero ? Duration.zero : targetA);
   }
 
-  /// 絶対シーク
+  /// 絶対シーク (A基準)
   Future<void> seek(Duration targetA) async {
-    _positionA = targetA;
-    await playerA.seek(targetA);
-
-    if (_isSyncLocked) {
-      await _syncPlayerBToA();
-    }
-    notifyListeners();
+    await seekSlot(VideoSlot.videoA, targetA);
   }
 
   /// 動画Aの位置に合わせて動画Bをオフセット同期

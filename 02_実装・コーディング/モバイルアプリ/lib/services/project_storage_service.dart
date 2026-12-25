@@ -72,10 +72,13 @@ class AnalysisProjectState {
 
   static Map<String, dynamic> _drawingObjectToJson(DrawingObject obj) {
     return {
+      'id': obj.id,
       'type': obj.type.name,
       'color': obj.color.value,
       'strokeWidth': obj.strokeWidth,
       'calculatedAngle': obj.calculatedAngle,
+      'text': obj.text,
+      'fontSize': obj.fontSize,
       'points': obj.points.map((p) => {'dx': p.dx, 'dy': p.dy}).toList(),
     };
   }
@@ -90,6 +93,8 @@ class AnalysisProjectState {
     final colorVal = json['color'] as int? ?? Colors.yellow.value;
     final strokeWidth = (json['strokeWidth'] as num?)?.toDouble() ?? 3.0;
     final angle = (json['calculatedAngle'] as num?)?.toDouble();
+    final text = json['text'] as String?;
+    final fontSize = (json['fontSize'] as num?)?.toDouble() ?? 15.0;
 
     final rawPoints = json['points'] as List<dynamic>? ?? [];
     final points = rawPoints.map((p) {
@@ -101,11 +106,14 @@ class AnalysisProjectState {
     }).toList();
 
     return DrawingObject(
+      id: json['id'] as String?,
       type: type,
       points: points,
       color: Color(colorVal),
       strokeWidth: strokeWidth,
       calculatedAngle: angle,
+      text: text,
+      fontSize: fontSize,
     );
   }
 
