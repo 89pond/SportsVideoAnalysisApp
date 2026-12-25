@@ -32,6 +32,8 @@ class DualVideoSyncController extends ChangeNotifier {
 
   String? _filePathA;
   String? _filePathB;
+  String? _displayNameA;
+  String? _displayNameB;
 
   StreamSubscription? _posSubA;
   StreamSubscription? _posSubB;
@@ -57,9 +59,9 @@ class DualVideoSyncController extends ChangeNotifier {
   bool get hasVideoA => _filePathA != null;
   bool get hasVideoB => _filePathB != null;
 
-  /// ファイル名のみ抽出 (パス区切り文字 / または \ に対応)
-  String? get fileNameA => _filePathA?.split(RegExp(r'[/\\]')).last;
-  String? get fileNameB => _filePathB?.split(RegExp(r'[/\\]')).last;
+  /// ファイル名のみ抽出 (表示名優先、なければパス区切り文字 / または \ で抽出)
+  String? get fileNameA => _displayNameA ?? _filePathA?.split(RegExp(r'[/\\]')).last;
+  String? get fileNameB => _displayNameB ?? _filePathB?.split(RegExp(r'[/\\]')).last;
 
   /// 表示・基準となる代表ポジション（動画A優先）
   Duration get currentPosition => _positionA;
@@ -98,15 +100,17 @@ class DualVideoSyncController extends ChangeNotifier {
   }
 
   /// 動画Aの読み込み
-  Future<void> loadVideoA(String path) async {
+  Future<void> loadVideoA(String path, {String? displayName}) async {
     _filePathA = path;
+    _displayNameA = displayName;
     await playerA.open(Media(path), play: false);
     notifyListeners();
   }
 
   /// 動画Bの読み込み
-  Future<void> loadVideoB(String path) async {
+  Future<void> loadVideoB(String path, {String? displayName}) async {
     _filePathB = path;
+    _displayNameB = displayName;
     await playerB.open(Media(path), play: false);
     notifyListeners();
   }

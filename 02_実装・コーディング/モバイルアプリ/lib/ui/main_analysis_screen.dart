@@ -1,5 +1,7 @@
 import 'dart:math';
 import 'dart:ui' as ui;
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +15,7 @@ import '../services/project_storage_service.dart';
 import '../services/ai_tracking_service.dart';
 import '../services/video_export_service.dart';
 import '../utils/binary_search_sync.dart';
+import '../utils/video_source_helper.dart';
 import 'components/header_bar.dart';
 import 'components/video_viewport_area.dart';
 import 'components/slender_annotation_bar.dart';
@@ -28,6 +31,7 @@ class MainAnalysisScreen extends StatefulWidget {
 
 class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
   final GlobalKey _viewportKey = GlobalKey();
+  final FocusNode _keyboardFocusNode = FocusNode();
   late final DualVideoSyncController _videoSyncController;
   final AiTrackingService _aiTrackingService = AiTrackingService();
   final VideoExportService _videoExportService = VideoExportService();
@@ -38,8 +42,8 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
   bool _showGrid = false;
   bool _showPlumbLine = false;
 
-  // アノテーション状態
-  DrawingToolType _activeTool = DrawingToolType.circle;
+  // アノテーション状態 (初期値は「動画操作・ピンチズーム優先」)
+  DrawingToolType _activeTool = DrawingToolType.none;
   Color _selectedStrokeColor = const Color(0xFFFFD600);
   double _selectedStrokeWidth = 3.5;
   final List<DrawingObject> _drawingObjects = [];
@@ -76,6 +80,7 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
 
   @override
   void dispose() {
+    _keyboardFocusNode.dispose();
     _videoSyncController.removeListener(_onControllerUpdated);
     _videoSyncController.dispose();
     super.dispose();
@@ -145,45 +150,40 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
     );
   }
 
-  void _showFileOpenDialog(VideoSlot slot) {
-    final textController = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E222B),
-        title: Text(
-          slot == VideoSlot.videoA ? '動画 A を開く' : '動画 B を開く',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-        ),
-        content: TextField(
-          controller: textController,
-          style: const TextStyle(fontSize: 13, color: Colors.white),
-          decoration: const InputDecoration(
-            hintText: 'ローカル動画ファイルパス (例: sample_run.mp4)',
-            hintStyle: TextStyle(color: Colors.white30, fontSize: 12),
-            isDense: true,
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('キャンセル')),
-          ElevatedButton(
-            onPressed: () {
-              final path = textController.text.trim();
-              if (path.isNotEmpty) {
-                if (slot == VideoSlot.videoA) {
-                  _videoSyncController.loadVideoA(path);
-                } else {
-                  _videoSyncController.loadVideoB(path);
-                }
-              }
-              Navigator.pop(ctx);
-            },
-            child: const Text('読み込む'),
-          ),
-        ],
-      ),
-    );
+  Future<void> _showFileOpenDialog(VideoSlot slot) async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.video,
+        withData: kIsWeb,
+      );
+      if (result == null || result.files.isEmpty) return;
+
+      final file = result.files.single;
+      final playableUri = createPlayableVideoUri(
+        path: kIsWeb ? null : file.path,
+        bytes: file.bytes,
+        extension: file.extension,
+      );
+
+      if (playableUri != null && playableUri.isNotEmpty) {
+        if (slot == VideoSlot.videoA) {
+          await _videoSyncController.loadVideoA(playableUri, displayName: file.name);
+        } else {
+          await _videoSyncController.loadVideoB(playableUri, displayName: file.name);
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('動画${slot == VideoSlot.videoA ? "A" : "B"}を読み込みました: ${file.name}')),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('動画ファイル読み込みエラー: $e')),
+        );
+      }
+    }
   }
 
   void _showVideoExportDialog() {
@@ -906,7 +906,20 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
     final valAText = '${(sensorA?.totalG ?? 0.0).toStringAsFixed(2)} G';
     final valBText = '${(sensorB?.totalG ?? 0.0).toStringAsFixed(2)} G';
 
-    return Scaffold(
+    return KeyboardListener(
+      focusNode: _keyboardFocusNode,
+      autofocus: true,
+      onKeyEvent: (event) {
+        if (event is KeyDownEvent &&
+            (ModalRoute.of(context)?.isCurrent ?? true) &&
+            (event.logicalKey == LogicalKeyboardKey.delete ||
+                event.logicalKey == LogicalKeyboardKey.backspace)) {
+          if (_selectedObjectId != null || _drawingObjects.isNotEmpty) {
+            _deleteSelectedOrLast();
+          }
+        }
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFF05070A),
       appBar: HeaderBar(
         title: _sessionTitle,
@@ -1072,6 +1085,7 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
               child: SlenderAnnotationBar(
                 activeTool: _activeTool,
                 onToolSelected: (tool) {
+                  _keyboardFocusNode.requestFocus();
                   setState(() {
                     _activeTool = tool;
                     if (tool != DrawingToolType.select) {
@@ -1111,6 +1125,7 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 

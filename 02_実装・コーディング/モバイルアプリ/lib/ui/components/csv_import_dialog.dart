@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../services/csv_parse_service.dart';
 import '../../models/lap_record.dart';
@@ -26,6 +28,28 @@ class CsvImportDialog extends StatefulWidget {
 class _CsvImportDialogState extends State<CsvImportDialog> {
   final _textController = TextEditingController();
   String? _errorMessage;
+
+  Future<void> _pickCsvFile() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv', 'txt'],
+        withData: true,
+      );
+      if (result != null && result.files.isNotEmpty) {
+        final f = result.files.single;
+        if (f.bytes != null) {
+          final decoded = utf8.decode(f.bytes!, allowMalformed: true);
+          setState(() {
+            _textController.text = decoded;
+            _errorMessage = null;
+          });
+        }
+      }
+    } catch (e) {
+      setState(() => _errorMessage = 'ファイル選択エラー: $e');
+    }
+  }
 
   void _onImport() {
     final content = _textController.text.trim();
@@ -88,11 +112,23 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              isStopwatch
-                  ? 'LinkLog形式の全22カラムCSVテキストを入力または貼り付けてください:'
-                  : '31列構成のWITMOTION加速度・角速度CSVテキストを入力してください:',
-              style: const TextStyle(fontSize: 11, color: Colors.white70),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    isStopwatch
+                        ? 'LinkLog形式CSVを選択または貼り付け:'
+                        : 'WITMOTION 31列CSV/TXTを選択または貼り付け:',
+                    style: const TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _pickCsvFile,
+                  icon: const Icon(Icons.folder_open, size: 15),
+                  label: const Text('ファイル選択', style: TextStyle(fontSize: 11)),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             TextField(
