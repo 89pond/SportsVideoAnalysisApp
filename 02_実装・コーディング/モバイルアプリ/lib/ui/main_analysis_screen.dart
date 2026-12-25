@@ -152,16 +152,15 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
 
   Future<void> _showFileOpenDialog(VideoSlot slot) async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final file = await FilePicker.pickFile(
         type: FileType.video,
-        withData: kIsWeb,
       );
-      if (result == null || result.files.isEmpty) return;
+      if (file == null) return;
 
-      final file = result.files.single;
+      final bytes = kIsWeb ? await file.readAsBytes() : null;
       final playableUri = createPlayableVideoUri(
-        path: kIsWeb ? null : file.path,
-        bytes: file.bytes,
+        path: kIsWeb ? file.uri.toString() : file.path,
+        bytes: bytes,
         extension: file.extension,
       );
 

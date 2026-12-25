@@ -31,20 +31,17 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
 
   Future<void> _pickCsvFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final f = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['csv', 'txt'],
-        withData: true,
       );
-      if (result != null && result.files.isNotEmpty) {
-        final f = result.files.single;
-        if (f.bytes != null) {
-          final decoded = utf8.decode(f.bytes!, allowMalformed: true);
-          setState(() {
-            _textController.text = decoded;
-            _errorMessage = null;
-          });
-        }
+      if (f != null) {
+        final bytes = await f.readAsBytes();
+        final decoded = utf8.decode(bytes, allowMalformed: true);
+        setState(() {
+          _textController.text = decoded;
+          _errorMessage = null;
+        });
       }
     } catch (e) {
       setState(() => _errorMessage = 'ファイル選択エラー: $e');
