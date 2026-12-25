@@ -7,6 +7,7 @@ import '../../utils/goniometer_calculator.dart';
 /// 描画・角度計測・選択編集オーバーレイキャンバス
 class AnnotationCanvas extends StatefulWidget {
   final DrawingToolType activeTool;
+  final bool allowDirectSelect;
   final Color strokeColor;
   final double strokeWidth;
   final List<DrawingObject> objects;
@@ -23,6 +24,7 @@ class AnnotationCanvas extends StatefulWidget {
   const AnnotationCanvas({
     super.key,
     required this.activeTool,
+    this.allowDirectSelect = false,
     this.strokeColor = Colors.yellow,
     this.strokeWidth = 3.0,
     required this.objects,
@@ -134,12 +136,15 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
   }
 
   void _onPanStart(DragStartDetails details) {
-    if (widget.activeTool == DrawingToolType.none) return;
     final pt = details.localPosition;
     _dragStartPt = pt;
     _lastDragPt = pt;
 
-    if (widget.activeTool == DrawingToolType.select) {
+    // 選択モード、または「直接タップ選択モードON」時に既存オブジェクト/ハンドルにヒットした場合
+    final bool canSelectExisting =
+        widget.activeTool == DrawingToolType.select || widget.allowDirectSelect;
+
+    if (canSelectExisting) {
       // 選択中のオブジェクトの右下ハンドルを掴んだかチェック (リサイズ)
       if (widget.selectedObjectId != null) {
         final selected = widget.objects.cast<DrawingObject?>().firstWhere(
@@ -160,23 +165,28 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
 
       // 図形本体のヒット判定 (移動)
       final hit = _findHitObject(pt);
-      widget.onObjectSelected?.call(hit?.id);
       if (hit != null) {
+        widget.onObjectSelected?.call(hit.id);
         setState(() {
           _dragMode = _DragMode.move;
           _editingObj = hit;
         });
-      } else {
+        return;
+      } else if (widget.activeTool == DrawingToolType.select) {
+        widget.onObjectSelected?.call(null);
         setState(() {
           _dragMode = _DragMode.none;
           _editingObj = null;
         });
+        return;
       }
-      return;
     }
 
-    if (widget.activeTool == DrawingToolType.angleGoniometer ||
-        widget.activeTool == DrawingToolType.text) {
+    if (widget.activeTool == DrawingToolType.none ||
+        widget.activeTool == DrawingToolType.select ||
+        widget.activeTool == DrawingToolType.angleGoniometer ||
+        widget.activeTool == DrawingToolType.text ||
+        widget.activeTool == DrawingToolType.aiTracker) {
       return;
     }
 
@@ -187,7 +197,6 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
-    if (widget.activeTool == DrawingToolType.none) return;
     final pt = details.localPosition;
 
     if (_dragMode == _DragMode.move && _editingObj != null && _lastDragPt != null) {
@@ -293,9 +302,19 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
   void _onTapDown(TapDownDetails details) {
     final pt = details.localPosition;
 
-    if (widget.activeTool == DrawingToolType.select) {
+    if (widget.activeTool == DrawingToolType.select || widget.allowDirectSelect) {
       final hit = _findHitObject(pt);
-      widget.onObjectSelected?.call(hit?.id);
+      if (hit != null) {
+        widget.onObjectSelected?.call(hit.id);
+        return;
+      } else if (widget.activeTool == DrawingToolType.select) {
+        widget.onObjectSelected?.call(null);
+        return;
+      }
+    }
+
+    if (widget.activeTool == DrawingToolType.none) {
+      widget.onObjectSelected?.call(null);
       return;
     }
 
@@ -360,10 +379,12 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
 
   @override
   Widget build(BuildContext context) {
+    final bool shouldHandleDirect =
+        widget.activeTool != DrawingToolType.none || widget.allowDirectSelect;
     return GestureDetector(
-      behavior: widget.activeTool == DrawingToolType.none
-          ? HitTestBehavior.deferToChild
-          : HitTestBehavior.opaque,
+      behavior: shouldHandleDirect
+          ? HitTestBehavior.opaque
+          : HitTestBehavior.deferToChild,
       onPanStart: _onPanStart,
       onPanUpdate: _onPanUpdate,
       onPanEnd: _onPanEnd,
@@ -372,7 +393,8 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
         size: Size.infinite,
         painter: _AnnotationPainter(
           objects: widget.objects,
-          selectedObjectId: widget.activeTool == DrawingToolType.select
+          selectedObjectId: (widget.activeTool == DrawingToolType.select ||
+                  widget.allowDirectSelect)
               ? widget.selectedObjectId
               : null,
           currentTool: widget.activeTool,

@@ -14,6 +14,7 @@ class VideoViewportArea extends StatelessWidget {
   final double ghostOpacity;
   final ValueChanged<double> onGhostOpacityChanged;
   final DrawingToolType activeTool;
+  final bool allowDirectSelect;
   final Color strokeColor;
   final double strokeWidth;
   final List<DrawingObject> drawingObjects;
@@ -50,6 +51,7 @@ class VideoViewportArea extends StatelessWidget {
     required this.ghostOpacity,
     required this.onGhostOpacityChanged,
     required this.activeTool,
+    this.allowDirectSelect = false,
     this.strokeColor = Colors.yellow,
     this.strokeWidth = 3.0,
     required this.drawingObjects,
@@ -126,6 +128,7 @@ class VideoViewportArea extends StatelessWidget {
         Positioned.fill(
           child: AnnotationCanvas(
             activeTool: activeTool,
+            allowDirectSelect: allowDirectSelect,
             strokeColor: strokeColor,
             strokeWidth: strokeWidth,
             objects: drawingObjects,

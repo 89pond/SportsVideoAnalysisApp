@@ -44,6 +44,7 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
 
   // アノテーション状態 (初期値は「動画操作・ピンチズーム優先」)
   DrawingToolType _activeTool = DrawingToolType.none;
+  bool _allowDirectSelect = false; // true: いつでも図形タップで選択 / false: 👆選択ボタン時のみ選択
   Color _selectedStrokeColor = const Color(0xFFFFD600);
   double _selectedStrokeWidth = 3.5;
   final List<DrawingObject> _drawingObjects = [];
@@ -943,6 +944,7 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
                   ghostOpacity: _ghostOpacity,
                   onGhostOpacityChanged: (val) => setState(() => _ghostOpacity = val),
                   activeTool: _activeTool,
+                  allowDirectSelect: _allowDirectSelect,
                   strokeColor: _selectedStrokeColor,
                   strokeWidth: _selectedStrokeWidth,
                   drawingObjects: _drawingObjects,
@@ -1083,6 +1085,20 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
               right: 8,
               child: SlenderAnnotationBar(
                 activeTool: _activeTool,
+                allowDirectSelect: _allowDirectSelect,
+                onAllowDirectSelectChanged: (val) {
+                  setState(() => _allowDirectSelect = val);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 2),
+                      content: Text(
+                        val
+                            ? '直接タップ選択 ON: どのモード中でも図形・文字をタップして選択できます'
+                            : '直接タップ選択 OFF: 「👆 選択」ボタンを押した時だけ図形・文字を選択できます',
+                      ),
+                    ),
+                  );
+                },
                 onToolSelected: (tool) {
                   _keyboardFocusNode.requestFocus();
                   setState(() {
@@ -1111,7 +1127,14 @@ class _MainAnalysisScreenState extends State<MainAnalysisScreen> {
                     if (_selectedObjectId != null) {
                       final idx = _drawingObjects.indexWhere((o) => o.id == _selectedObjectId);
                       if (idx != -1) {
-                        _drawingObjects[idx] = _drawingObjects[idx].copyWith(strokeWidth: w);
+                        final cur = _drawingObjects[idx];
+                        final double newFontSize = w <= 2.5
+                            ? 12.0
+                            : (w <= 4.0 ? 15.0 : (w <= 7.0 ? 20.0 : 26.0));
+                        _drawingObjects[idx] = cur.copyWith(
+                          strokeWidth: w,
+                          fontSize: cur.type == DrawingToolType.text ? newFontSize : cur.fontSize,
+                        );
                       }
                     }
                   });
