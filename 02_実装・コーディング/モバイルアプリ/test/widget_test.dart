@@ -9,6 +9,7 @@ import 'package:motionsync_analytics/services/ai_tracking_service.dart';
 import 'package:motionsync_analytics/services/video_export_service.dart';
 import 'package:motionsync_analytics/ui/components/annotation_canvas.dart';
 import 'package:motionsync_analytics/ui/components/direct_wave_overlay.dart';
+import 'package:motionsync_analytics/ui/components/jog_wheel_controller.dart';
 import 'package:motionsync_analytics/ui/components/slender_annotation_bar.dart';
 
 void main() {
@@ -156,5 +157,24 @@ void main() {
     expect(res.outputPath, equals('feedback_out.mp4'));
     expect(res.ffmpegArgs.join(' '), contains('hstack=inputs=2[base];[base][2:v]overlay=0:0[vout]'));
     expect(res.ffmpegArgs, contains('60'));
+  });
+
+  testWidgets('JogWheelController renders cleanly without heavy filters',
+      (WidgetTester tester) async {
+    int steppedMs = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: JogWheelController(
+              onStepMs: (ms) => steppedMs += ms,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(JogWheelController), findsOneWidget);
+    expect(steppedMs, 0);
   });
 }

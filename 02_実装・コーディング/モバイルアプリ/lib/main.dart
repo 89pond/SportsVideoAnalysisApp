@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'ui/theme/app_theme.dart';
-import 'ui/main_analysis_screen.dart';
+import 'ui/lite_player_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,10 +15,10 @@ class MotionSyncApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'MotionSync Analytics',
+      title: 'MotionSync Lite',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
-      home: const MainAnalysisScreen(),
+      home: const LitePlayerScreen(),
     );
   }
 }
