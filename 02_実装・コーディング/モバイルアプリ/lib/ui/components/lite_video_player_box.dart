@@ -21,6 +21,7 @@ class LiteVideoPlayerBox extends StatefulWidget {
   final bool isPlayingSingle;
   final bool isSyncLocked;
   final bool isActive;
+  final bool hideControls;
   final VoidCallback onTapSelect;
   final VoidCallback onLoadFile;
   final ValueChanged<Duration> onSeek;
@@ -43,6 +44,7 @@ class LiteVideoPlayerBox extends StatefulWidget {
     this.isPlayingSingle = false,
     this.isSyncLocked = true,
     this.isActive = false,
+    this.hideControls = false,
     required this.onTapSelect,
     required this.onLoadFile,
     required this.onSeek,
@@ -104,10 +106,10 @@ class _LiteVideoPlayerBoxState extends State<LiteVideoPlayerBox> {
               ),
             ),
 
-            // 2. 左上: ファイル名バッジ（タップで表示・再生中は自動非表示）
-            if (!widget.isPlayingAny)
+            // 2. 左上: ファイル名バッジ（タップで表示・再生中/没入時は非表示）
+            if (!widget.isPlayingAny && !widget.hideControls)
               Positioned(
-                top: 8,
+                top: 44,
                 left: 8,
                 child: GestureDetector(
                   onTap: () {
@@ -152,9 +154,10 @@ class _LiteVideoPlayerBoxState extends State<LiteVideoPlayerBox> {
               ),
 
             // 3. 右上: タイムコード & ファイル変更ボタン
-            Positioned(
-              top: 8,
-              right: 8,
+            if (!widget.hideControls)
+              Positioned(
+                top: 44,
+                right: 8,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -201,11 +204,11 @@ class _LiteVideoPlayerBoxState extends State<LiteVideoPlayerBox> {
               ),
 
             // 5. 同期解除時（🔓）の個別操作バー（片方再生・1コマ・±0.01s）
-            if (!widget.isSyncLocked)
+            if (!widget.isSyncLocked && !widget.hideControls)
               Positioned(
                 left: 8,
                 right: 8,
-                bottom: 36,
+                bottom: 34,
                 child: Center(
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -265,10 +268,11 @@ class _LiteVideoPlayerBoxState extends State<LiteVideoPlayerBox> {
               ),
 
             // 6. 各動画専用の独立シークバー
-            Positioned(
-              left: 8,
-              right: 8,
-              bottom: 6,
+            if (!widget.hideControls)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 4,
               child: Container(
                 height: 26,
                 padding: const EdgeInsets.symmetric(horizontal: 8),

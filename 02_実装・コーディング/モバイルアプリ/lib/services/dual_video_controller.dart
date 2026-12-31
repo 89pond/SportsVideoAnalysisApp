@@ -6,6 +6,14 @@ import 'package:media_kit_video/media_kit_video.dart';
 /// 制御対象の動画スロット識別子
 enum VideoSlot { videoA, videoB }
 
+/// 音声出力モード
+enum AudioOutputMode {
+  bothOff, // 両方ミュート (同期時デフォルト)
+  onlyA,   // 左Aのみ音声ON
+  onlyB,   // 右Bのみ音声ON
+  bothOn,  // 両方音声ON
+}
+
 /// デュアル動画同期コントローラー
 class DualVideoSyncController extends ChangeNotifier {
   late final Player playerA;
@@ -21,6 +29,7 @@ class DualVideoSyncController extends ChangeNotifier {
   double _speedB = 1.0;
   bool _isSyncLocked = true;
   VideoSlot _activeSlot = VideoSlot.videoA;
+  AudioOutputMode _audioMode = AudioOutputMode.bothOff; // 同期時はデフォルトで両方OFF
 
   // タイムスタンプとオフセット
   Duration _positionA = Duration.zero;
@@ -49,6 +58,7 @@ class DualVideoSyncController extends ChangeNotifier {
   double get speedB => _speedB;
   bool get isSyncLocked => _isSyncLocked;
   VideoSlot get activeSlot => _activeSlot;
+  AudioOutputMode get audioMode => _audioMode;
   Duration get positionA => _positionA;
   Duration get positionB => _positionB;
   Duration get durationA => _durationA;
@@ -104,6 +114,7 @@ class DualVideoSyncController extends ChangeNotifier {
     _filePathA = path;
     _displayNameA = displayName;
     await playerA.open(Media(path), play: false);
+    await _applyVolumes();
     notifyListeners();
   }
 
@@ -112,7 +123,41 @@ class DualVideoSyncController extends ChangeNotifier {
     _filePathB = path;
     _displayNameB = displayName;
     await playerB.open(Media(path), play: false);
+    await _applyVolumes();
     notifyListeners();
+  }
+
+  /// 音声出力モードの切り替え
+  Future<void> setAudioMode(AudioOutputMode mode) async {
+    _audioMode = mode;
+    await _applyVolumes();
+    notifyListeners();
+  }
+
+  /// ワンタップ循環切替: 両方OFF -> Aのみ -> Bのみ -> 両方ON
+  Future<void> cycleAudioMode() async {
+    final next = switch (_audioMode) {
+      AudioOutputMode.bothOff => AudioOutputMode.onlyA,
+      AudioOutputMode.onlyA => AudioOutputMode.onlyB,
+      AudioOutputMode.onlyB => AudioOutputMode.bothOn,
+      AudioOutputMode.bothOn => AudioOutputMode.bothOff,
+    };
+    await setAudioMode(next);
+  }
+
+  Future<void> _applyVolumes() async {
+    final double volA = (_audioMode == AudioOutputMode.onlyA || _audioMode == AudioOutputMode.bothOn)
+        ? 100.0
+        : 0.0;
+    final double volB = (_audioMode == AudioOutputMode.onlyB || _audioMode == AudioOutputMode.bothOn)
+        ? 100.0
+        : 0.0;
+    try {
+      await playerA.setVolume(volA);
+      await playerB.setVolume(volB);
+    } catch (_) {
+      // テスト環境・未初期化時のフォールバック
+    }
   }
 
   /// アクティブ操作対象スロットの切り替え (個別調整時)
@@ -125,11 +170,13 @@ class DualVideoSyncController extends ChangeNotifier {
   Future<void> toggleSyncLock() async {
     _isSyncLocked = !_isSyncLocked;
     if (_isSyncLocked) {
-      // ロック時は個別再生をリセットし、現在の時間差を基準オフセットとして固定
+      // ロック時は個別再生をリセットし、現在の時間差を基準オフセットとして固定 + 音声自動ミュート
       _isPlayingA = false;
       _isPlayingB = false;
       _manualOffsetSeconds = 0.0;
       _baseSyncOffset = _positionB - _positionA;
+      _audioMode = AudioOutputMode.bothOff;
+      await _applyVolumes();
       if (_isPlaying) {
         await playerA.setRate(_speedA);
         await playerB.setRate(_speedA);

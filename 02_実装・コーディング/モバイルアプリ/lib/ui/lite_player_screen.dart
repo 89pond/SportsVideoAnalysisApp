@@ -9,7 +9,7 @@ import 'components/lite_video_player_box.dart';
 import 'components/step_repeat_button.dart';
 import 'theme/app_theme.dart';
 
-/// ステップ1専用：超軽量・iCLOO風 1画面/2画面 同期スロー動画プレイヤー
+/// ステップ1専用：超軽量・iCLOO風 1画面/2画面 同期スロー動画プレイヤー（案A：動画100%全画面＋浮遊UI）
 class LitePlayerScreen extends StatefulWidget {
   final AnnotationExtensionSlot? annotationExtension;
   final SensorExtensionSlot? sensorExtension;
@@ -29,6 +29,7 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
 
   bool _isDualMode = true; // true: 2画面比較 / false: 1画面再生
   bool _showJogWheel = true;
+  bool _hideOverlayUI = false; // 没入モード (上下バー・シークバー・ジョグを隠して動画100%表示)
   int _stepRepeatIntervalMs = 120; // 長押し連続コマ送り間隔 (33ms〜350ms)
 
   // 動画未読込時のシミュレーションテスト用位置
@@ -78,7 +79,6 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
     }
   }
 
-  /// 指定スロットを直接コマ送り（AまたはB単独ボタン用）
   void _stepSingleSlot(VideoSlot slot, int deltaMs) {
     if (_controller.hasVideoA || _controller.hasVideoB) {
       _controller.stepSlot(slot, deltaMs);
@@ -99,7 +99,6 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
     }
   }
 
-  /// 現在のモード（同期中 / A単独 / B単独）に応じたコマ送り＆ジョグ操作
   void _stepFrames(int deltaMs) {
     if (_controller.hasVideoA || _controller.hasVideoB) {
       if (_controller.isSyncLocked || !_isDualMode) {
@@ -144,7 +143,6 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
     }
   }
 
-  /// ジョグ・1コマの対象ターゲットを切り替え（同期 / Aのみ / Bのみ）
   void _selectControlTarget({required bool lockSync, VideoSlot? slot}) {
     if (lockSync) {
       if (!_controller.isSyncLocked) {
@@ -158,6 +156,19 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
         _controller.setActiveSlot(slot);
       }
     }
+  }
+
+  String _audioLabel(AudioOutputMode mode) {
+    return switch (mode) {
+      AudioOutputMode.bothOff => '音声OFF',
+      AudioOutputMode.onlyA => '左A音声',
+      AudioOutputMode.onlyB => '右B音声',
+      AudioOutputMode.bothOn => '両方音声',
+    };
+  }
+
+  IconData _audioIcon(AudioOutputMode mode) {
+    return mode == AudioOutputMode.bothOff ? Icons.volume_off : Icons.volume_up;
   }
 
   void _showSpeedDialog() {
@@ -310,71 +321,16 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
                     ? AppTheme.secondary
                     : AppTheme.primary);
 
-            return Column(
+            // 案A: 動画を画面縦横100%に広げ、すべてのUIを必要な時だけ上に浮かせる
+            return Stack(
               children: [
-                // 1. 極小トップバー
-                _buildCompactTopBar(),
-
-                // 2. 動画メインエリア
-                Expanded(
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: _isDualMode
-                            ? Row(
-                                children: [
-                                  Expanded(
-                                    child: LiteVideoPlayerBox(
-                                      slot: VideoSlot.videoA,
-                                      slotTag: 'A',
-                                      themeColor: AppTheme.primary,
-                                      videoController: _controller.videoControllerA,
-                                      hasVideo: _controller.hasVideoA,
-                                      fileName: _controller.fileNameA,
-                                      position: posA,
-                                      totalDuration: totalDur,
-                                      isPlayingAny: isPlayingAny,
-                                      isPlayingSingle: _controller.isPlayingA,
-                                      isSyncLocked: _controller.isSyncLocked,
-                                      isActive: _controller.activeSlot == VideoSlot.videoA,
-                                      repeatIntervalMs: _stepRepeatIntervalMs,
-                                      onTapSelect: () => _controller.setActiveSlot(VideoSlot.videoA),
-                                      onLoadFile: () => _pickAndLoadVideo(VideoSlot.videoA),
-                                      onSeek: (d) => _seekSlot(VideoSlot.videoA, d),
-                                      onTogglePlaySingle: () =>
-                                          _controller.togglePlaySingle(VideoSlot.videoA),
-                                      onStepMs: (ms) => _stepSingleSlot(VideoSlot.videoA, ms),
-                                      sensorExtension: widget.sensorExtension,
-                                    ),
-                                  ),
-                                  Container(width: 1.5, color: Colors.white24),
-                                  Expanded(
-                                    child: LiteVideoPlayerBox(
-                                      slot: VideoSlot.videoB,
-                                      slotTag: 'B',
-                                      themeColor: AppTheme.secondary,
-                                      videoController: _controller.videoControllerB,
-                                      hasVideo: _controller.hasVideoB,
-                                      fileName: _controller.fileNameB,
-                                      position: posB,
-                                      totalDuration: totalDur,
-                                      isPlayingAny: isPlayingAny,
-                                      isPlayingSingle: _controller.isPlayingB,
-                                      isSyncLocked: _controller.isSyncLocked,
-                                      isActive: _controller.activeSlot == VideoSlot.videoB,
-                                      repeatIntervalMs: _stepRepeatIntervalMs,
-                                      onTapSelect: () => _controller.setActiveSlot(VideoSlot.videoB),
-                                      onLoadFile: () => _pickAndLoadVideo(VideoSlot.videoB),
-                                      onSeek: (d) => _seekSlot(VideoSlot.videoB, d),
-                                      onTogglePlaySingle: () =>
-                                          _controller.togglePlaySingle(VideoSlot.videoB),
-                                      onStepMs: (ms) => _stepSingleSlot(VideoSlot.videoB, ms),
-                                      sensorExtension: widget.sensorExtension,
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : LiteVideoPlayerBox(
+                // 1. 動画ビューポート 100%フルスクリーン
+                Positioned.fill(
+                  child: _isDualMode
+                      ? Row(
+                          children: [
+                            Expanded(
+                              child: LiteVideoPlayerBox(
                                 slot: VideoSlot.videoA,
                                 slotTag: 'A',
                                 themeColor: AppTheme.primary,
@@ -385,84 +341,178 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
                                 totalDuration: totalDur,
                                 isPlayingAny: isPlayingAny,
                                 isPlayingSingle: _controller.isPlayingA,
-                                isSyncLocked: true,
-                                isActive: true,
+                                isSyncLocked: _controller.isSyncLocked,
+                                isActive: _controller.activeSlot == VideoSlot.videoA,
+                                hideControls: _hideOverlayUI,
                                 repeatIntervalMs: _stepRepeatIntervalMs,
-                                onTapSelect: () {},
+                                onTapSelect: () => _controller.setActiveSlot(VideoSlot.videoA),
                                 onLoadFile: () => _pickAndLoadVideo(VideoSlot.videoA),
                                 onSeek: (d) => _seekSlot(VideoSlot.videoA, d),
-                                onTogglePlaySingle: () => _controller.playOrPause(),
+                                onTogglePlaySingle: () =>
+                                    _controller.togglePlaySingle(VideoSlot.videoA),
                                 onStepMs: (ms) => _stepSingleSlot(VideoSlot.videoA, ms),
                                 sensorExtension: widget.sensorExtension,
                               ),
-                      ),
-
-                      if (annotationOverlay != null) Positioned.fill(child: annotationOverlay),
-                      if (annotationToolbar != null)
-                        Positioned(top: 12, right: 8, child: annotationToolbar),
-
-                      // iCLOO風 ジョグダイヤル + [同期 / Aだけ / Bだけ] ワンタップ切替ピル
-                      if (_showJogWheel)
-                        Positioned(
-                          right: 12,
-                          bottom: 42,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_isDualMode)
-                                Container(
-                                  margin: const EdgeInsets.only(bottom: 5),
-                                  padding: const EdgeInsets.all(2),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xDD0D1117),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(color: Colors.white24),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _jogTargetBtn(
-                                        label: '同期',
-                                        active: _controller.isSyncLocked,
-                                        color: const Color(0xFF00E676),
-                                        onTap: () => _selectControlTarget(lockSync: true),
-                                      ),
-                                      _jogTargetBtn(
-                                        label: '左A',
-                                        active: !_controller.isSyncLocked &&
-                                            _controller.activeSlot == VideoSlot.videoA,
-                                        color: AppTheme.primary,
-                                        onTap: () => _selectControlTarget(
-                                          lockSync: false,
-                                          slot: VideoSlot.videoA,
-                                        ),
-                                      ),
-                                      _jogTargetBtn(
-                                        label: '右B',
-                                        active: !_controller.isSyncLocked &&
-                                            _controller.activeSlot == VideoSlot.videoB,
-                                        color: AppTheme.secondary,
-                                        onTap: () => _selectControlTarget(
-                                          lockSync: false,
-                                          slot: VideoSlot.videoB,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              JogWheelController(
-                                onStepMs: _stepFrames,
-                                accentColor: jogAccent,
+                            ),
+                            Container(width: 1.5, color: Colors.white24),
+                            Expanded(
+                              child: LiteVideoPlayerBox(
+                                slot: VideoSlot.videoB,
+                                slotTag: 'B',
+                                themeColor: AppTheme.secondary,
+                                videoController: _controller.videoControllerB,
+                                hasVideo: _controller.hasVideoB,
+                                fileName: _controller.fileNameB,
+                                position: posB,
+                                totalDuration: totalDur,
+                                isPlayingAny: isPlayingAny,
+                                isPlayingSingle: _controller.isPlayingB,
+                                isSyncLocked: _controller.isSyncLocked,
+                                isActive: _controller.activeSlot == VideoSlot.videoB,
+                                hideControls: _hideOverlayUI,
+                                repeatIntervalMs: _stepRepeatIntervalMs,
+                                onTapSelect: () => _controller.setActiveSlot(VideoSlot.videoB),
+                                onLoadFile: () => _pickAndLoadVideo(VideoSlot.videoB),
+                                onSeek: (d) => _seekSlot(VideoSlot.videoB, d),
+                                onTogglePlaySingle: () =>
+                                    _controller.togglePlaySingle(VideoSlot.videoB),
+                                onStepMs: (ms) => _stepSingleSlot(VideoSlot.videoB, ms),
+                                sensorExtension: widget.sensorExtension,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
+                        )
+                      : LiteVideoPlayerBox(
+                          slot: VideoSlot.videoA,
+                          slotTag: 'A',
+                          themeColor: AppTheme.primary,
+                          videoController: _controller.videoControllerA,
+                          hasVideo: _controller.hasVideoA,
+                          fileName: _controller.fileNameA,
+                          position: posA,
+                          totalDuration: totalDur,
+                          isPlayingAny: isPlayingAny,
+                          isPlayingSingle: _controller.isPlayingA,
+                          isSyncLocked: true,
+                          isActive: true,
+                          hideControls: _hideOverlayUI,
+                          repeatIntervalMs: _stepRepeatIntervalMs,
+                          onTapSelect: () {},
+                          onLoadFile: () => _pickAndLoadVideo(VideoSlot.videoA),
+                          onSeek: (d) => _seekSlot(VideoSlot.videoA, d),
+                          onTogglePlaySingle: () => _controller.playOrPause(),
+                          onStepMs: (ms) => _stepSingleSlot(VideoSlot.videoA, ms),
+                          sensorExtension: widget.sensorExtension,
                         ),
-                    ],
-                  ),
                 ),
 
-                // 3. 最下部：スリムな再生・長押しコマ送り・速度・同期コントロールバー
-                _buildBottomPlaybackBar(),
+                // ステップ2拡張スロット
+                if (annotationOverlay != null) Positioned.fill(child: annotationOverlay),
+                if (annotationToolbar != null && !_hideOverlayUI)
+                  Positioned(top: 48, right: 8, child: annotationToolbar),
+
+                // 2. 浮遊トップバー (UI表示時のみ)
+                if (!_hideOverlayUI)
+                  Positioned(
+                    top: 6,
+                    left: 8,
+                    right: 8,
+                    child: _buildFloatingTopBar(),
+                  ),
+
+                // 3. 没入モード中の復元ボタン（画面右上に小さな半透明アイコンのみ残す）
+                if (_hideOverlayUI)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: GestureDetector(
+                      onTap: () => setState(() => _hideOverlayUI = false),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0x99000000),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: Colors.white30),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.visibility, size: 14, color: Color(0xFF00E5FF)),
+                            SizedBox(width: 4),
+                            Text('操作表示', style: TextStyle(fontSize: 10, color: Colors.white)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // 4. iCLOO風 ジョグダイヤル + [同期 / 左A / 右B] 切替
+                if (_showJogWheel && !_hideOverlayUI)
+                  Positioned(
+                    right: 12,
+                    bottom: 80,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_isDualMode)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 5),
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xDD0D1117),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _jogTargetBtn(
+                                  label: '同期',
+                                  active: _controller.isSyncLocked,
+                                  color: const Color(0xFF00E676),
+                                  onTap: () => _selectControlTarget(lockSync: true),
+                                ),
+                                _jogTargetBtn(
+                                  label: '左A',
+                                  active: !_controller.isSyncLocked &&
+                                      _controller.activeSlot == VideoSlot.videoA,
+                                  color: AppTheme.primary,
+                                  onTap: () => _selectControlTarget(
+                                    lockSync: false,
+                                    slot: VideoSlot.videoA,
+                                  ),
+                                ),
+                                _jogTargetBtn(
+                                  label: '右B',
+                                  active: !_controller.isSyncLocked &&
+                                      _controller.activeSlot == VideoSlot.videoB,
+                                  color: AppTheme.secondary,
+                                  onTap: () => _selectControlTarget(
+                                    lockSync: false,
+                                    slot: VideoSlot.videoB,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        JogWheelController(
+                          onStepMs: _stepFrames,
+                          accentColor: jogAccent,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // 5. 浮遊ボトム再生コントロールバー (各動画シークバーの上)
+                if (!_hideOverlayUI)
+                  Positioned(
+                    left: 8,
+                    right: 8,
+                    bottom: 34,
+                    child: Center(
+                      child: _buildFloatingBottomBar(),
+                    ),
+                  ),
               ],
             );
           },
@@ -497,112 +547,138 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
     );
   }
 
-  Widget _buildCompactTopBar() {
+  Widget _buildFloatingTopBar() {
+    final audioMode = _controller.audioMode;
     return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      color: const Color(0xFF0D1117),
-      child: Row(
-        children: [
-          const Icon(Icons.bolt, size: 16, color: Color(0xFF00E5FF)),
-          const SizedBox(width: 4),
-          const Text(
-            'MotionSync Lite',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
-          ),
-          const Spacer(),
-          _topChip(
-            icon: _isDualMode ? Icons.splitscreen : Icons.crop_landscape,
-            label: _isDualMode ? '2画面比較' : '1画面',
-            active: _isDualMode,
-            onTap: () => setState(() => _isDualMode = !_isDualMode),
-          ),
-          const SizedBox(width: 6),
-          _topChip(
-            icon: Icons.album_outlined,
-            label: 'ジョグ',
-            active: _showJogWheel,
-            onTap: () => setState(() => _showJogWheel = !_showJogWheel),
-          ),
-          const SizedBox(width: 6),
-          _topChip(
-            icon: Icons.speed,
-            label: '${_controller.speedA.toStringAsFixed(2)}x',
-            active: (_controller.speedA - 1.0).abs() > 0.05,
-            onTap: _showSpeedDialog,
-          ),
-          if (widget.sensorExtension != null) ...[
-            const SizedBox(width: 6),
-            _topChip(
-              icon: Icons.show_chart,
-              label: 'センサー',
-              active: widget.sensorExtension!.hasSensorData,
-              onTap: () => widget.sensorExtension!.openImportDialog(context),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBottomPlaybackBar() {
-    return Container(
-      height: 46,
+      height: 34,
       padding: const EdgeInsets.symmetric(horizontal: 8),
-      color: const Color(0xFF0D1117),
+      decoration: BoxDecoration(
+        color: const Color(0xBB0D1117),
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: Colors.white12),
+      ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
+            const Icon(Icons.bolt, size: 15, color: Color(0xFF00E5FF)),
+            const SizedBox(width: 4),
+            const Text(
+              'MotionSync',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+            ),
+            const SizedBox(width: 8),
+            _topChip(
+              icon: _isDualMode ? Icons.splitscreen : Icons.crop_landscape,
+              label: _isDualMode ? '2画面' : '1画面',
+              active: _isDualMode,
+              onTap: () => setState(() => _isDualMode = !_isDualMode),
+            ),
+            const SizedBox(width: 5),
+            // 音声ON/OFF 循環切替ボタン (同期時は自動で音声OFF)
+            _topChip(
+              icon: _audioIcon(audioMode),
+              label: _audioLabel(audioMode),
+              active: audioMode != AudioOutputMode.bothOff,
+              onTap: () => _controller.cycleAudioMode(),
+            ),
+            const SizedBox(width: 5),
+            _topChip(
+              icon: Icons.album_outlined,
+              label: 'ジョグ',
+              active: _showJogWheel,
+              onTap: () => setState(() => _showJogWheel = !_showJogWheel),
+            ),
+            const SizedBox(width: 5),
+            _topChip(
+              icon: Icons.speed,
+              label: '${_controller.speedA.toStringAsFixed(2)}x',
+              active: (_controller.speedA - 1.0).abs() > 0.05,
+              onTap: _showSpeedDialog,
+            ),
+            const SizedBox(width: 5),
+            // 全画面没入トグル (UIを隠して動画100%表示)
+            _topChip(
+              icon: Icons.visibility_off,
+              label: 'UI隠す',
+              active: false,
+              onTap: () => setState(() => _hideOverlayUI = true),
+            ),
+            if (widget.sensorExtension != null) ...[
+              const SizedBox(width: 5),
+              _topChip(
+                icon: Icons.show_chart,
+                label: 'センサー',
+                active: widget.sensorExtension!.hasSensorData,
+                onTap: () => widget.sensorExtension!.openImportDialog(context),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingBottomBar() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xCC0D1117),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.white24),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
             if (_isDualMode) ...[
               _pillBtn(
-                label: _controller.isSyncLocked ? '🔒 同期中' : '🔓 タイミング調整',
+                label: _controller.isSyncLocked ? '🔒 同期中' : '🔓 タイミング',
                 color: _controller.isSyncLocked
                     ? const Color(0xFF00E676)
                     : const Color(0xFFFF5252),
                 onTap: () => _controller.toggleSyncLock(),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
             ],
             StepRepeatButton(
               label: '◀ 1コマ',
               repeatIntervalMs: _stepRepeatIntervalMs,
               onStep: () => _stepFrames(-33),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             _pillBtn(
-              label: _controller.isPlaying ? '❚❚ 一時停止' : '▶ 再生',
+              label: _controller.isPlaying ? '❚❚ 停止' : '▶ 再生',
               color: const Color(0xFF00E5FF),
               filled: true,
               onTap: () => _controller.playOrPause(),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             StepRepeatButton(
               label: '1コマ ▶',
               repeatIntervalMs: _stepRepeatIntervalMs,
               onStep: () => _stepFrames(33),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             for (final sp in [0.25, 0.5, 1.0, 2.0]) ...[
               _speedQuickChip(sp),
-              const SizedBox(width: 4),
+              const SizedBox(width: 3),
             ],
             if (_isDualMode && _controller.isSyncLocked) ...[
-              const SizedBox(width: 6),
-              const Text('B微調整:', style: TextStyle(fontSize: 10, color: Color(0xFFFF7043))),
-              const SizedBox(width: 4),
+              const SizedBox(width: 5),
               StepRepeatButton(
-                label: '-0.01s',
+                label: 'B-0.01',
                 repeatIntervalMs: _stepRepeatIntervalMs,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 fontSize: 10,
                 onStep: () => _controller.adjustManualOffset(-0.01),
               ),
-              const SizedBox(width: 4),
+              const SizedBox(width: 3),
               StepRepeatButton(
-                label: '+0.01s',
+                label: 'B+0.01',
                 repeatIntervalMs: _stepRepeatIntervalMs,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 fontSize: 10,
                 onStep: () => _controller.adjustManualOffset(0.01),
               ),
@@ -622,10 +698,10 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(
           color: active ? const Color(0xFF00E5FF).withOpacity(0.18) : Colors.white10,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: active ? const Color(0xFF00E5FF) : Colors.white24,
             width: 0.9,
@@ -634,12 +710,12 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 13, color: active ? const Color(0xFF00E5FF) : Colors.white70),
-            const SizedBox(width: 4),
+            Icon(icon, size: 12, color: active ? const Color(0xFF00E5FF) : Colors.white70),
+            const SizedBox(width: 3),
             Text(
               label,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: FontWeight.bold,
                 color: active ? const Color(0xFF00E5FF) : Colors.white,
               ),
@@ -655,7 +731,7 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
     return GestureDetector(
       onTap: () => _controller.setSpeed(sp),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         decoration: BoxDecoration(
           color: active ? const Color(0xFF00E5FF) : Colors.white10,
           borderRadius: BorderRadius.circular(10),
@@ -681,12 +757,12 @@ class _LitePlayerScreenState extends State<LitePlayerScreen> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         decoration: BoxDecoration(
           color: filled
               ? (color ?? const Color(0xFF00E5FF))
               : (color != null ? color.withOpacity(0.18) : Colors.white10),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(color: color ?? Colors.white24),
         ),
         child: Text(
