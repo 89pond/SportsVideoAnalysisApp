@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../../services/dual_video_controller.dart';
 import '../../services/sensor_extension_interface.dart';
+import 'step_repeat_button.dart';
 
 /// ステップ1専用：超軽量動画プレイヤーボックス
 /// ・BackdropFilter不使用でGPU負荷ゼロ
@@ -25,6 +26,7 @@ class LiteVideoPlayerBox extends StatefulWidget {
   final ValueChanged<Duration> onSeek;
   final VoidCallback onTogglePlaySingle;
   final ValueChanged<int> onStepMs;
+  final int repeatIntervalMs;
   final SensorExtensionSlot? sensorExtension;
 
   const LiteVideoPlayerBox({
@@ -46,6 +48,7 @@ class LiteVideoPlayerBox extends StatefulWidget {
     required this.onSeek,
     required this.onTogglePlaySingle,
     required this.onStepMs,
+    this.repeatIntervalMs = 120,
     this.sensorExtension,
   });
 
@@ -75,8 +78,9 @@ class _LiteVideoPlayerBoxState extends State<LiteVideoPlayerBox> {
       currentPosition: widget.position,
     );
 
-    return GestureDetector(
-      onTap: widget.onTapSelect,
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => widget.onTapSelect(),
       child: Container(
         decoration: BoxDecoration(
           color: const Color(0xFF07090D),
@@ -222,13 +226,37 @@ class _LiteVideoPlayerBoxState extends State<LiteVideoPlayerBox> {
                             onTap: widget.onTogglePlaySingle,
                           ),
                           const SizedBox(width: 4),
-                          _miniBtn(label: '◀ 1コマ', onTap: () => widget.onStepMs(-33)),
+                          StepRepeatButton(
+                            label: '◀ 1コマ',
+                            repeatIntervalMs: widget.repeatIntervalMs,
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            fontSize: 10,
+                            onStep: () => widget.onStepMs(-33),
+                          ),
                           const SizedBox(width: 4),
-                          _miniBtn(label: '1コマ ▶', onTap: () => widget.onStepMs(33)),
+                          StepRepeatButton(
+                            label: '1コマ ▶',
+                            repeatIntervalMs: widget.repeatIntervalMs,
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            fontSize: 10,
+                            onStep: () => widget.onStepMs(33),
+                          ),
                           const SizedBox(width: 4),
-                          _miniBtn(label: '-0.01s', onTap: () => widget.onStepMs(-10)),
+                          StepRepeatButton(
+                            label: '-0.01s',
+                            repeatIntervalMs: widget.repeatIntervalMs,
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            fontSize: 10,
+                            onStep: () => widget.onStepMs(-10),
+                          ),
                           const SizedBox(width: 4),
-                          _miniBtn(label: '+0.01s', onTap: () => widget.onStepMs(10)),
+                          StepRepeatButton(
+                            label: '+0.01s',
+                            repeatIntervalMs: widget.repeatIntervalMs,
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            fontSize: 10,
+                            onStep: () => widget.onStepMs(10),
+                          ),
                         ],
                       ),
                     ),
