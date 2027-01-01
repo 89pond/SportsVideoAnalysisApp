@@ -22,6 +22,7 @@ class LiteVideoPlayerBox extends StatefulWidget {
   final bool isSyncLocked;
   final bool isActive;
   final bool hideControls;
+  final bool hideSeekBar;
   final VoidCallback onTapSelect;
   final VoidCallback onLoadFile;
   final ValueChanged<Duration> onSeek;
@@ -45,6 +46,7 @@ class LiteVideoPlayerBox extends StatefulWidget {
     this.isSyncLocked = true,
     this.isActive = false,
     this.hideControls = false,
+    this.hideSeekBar = false,
     required this.onTapSelect,
     required this.onLoadFile,
     required this.onSeek,
@@ -268,7 +270,7 @@ class _LiteVideoPlayerBoxState extends State<LiteVideoPlayerBox> {
               ),
 
             // 6. 各動画専用の独立シークバー
-            if (!widget.hideControls)
+            if (!widget.hideSeekBar)
               Positioned(
                 left: 8,
                 right: 8,
